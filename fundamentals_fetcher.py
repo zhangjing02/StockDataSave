@@ -26,10 +26,13 @@ if SCRIPT_DIR not in sys.path:
 
 import r2_storage as r2s
 
-SEC_HEADERS = {
-    "User-Agent": "StockDataSaveQuantResearch/1.0 (zhangjing02@users.noreply.github.com)",
-    "Accept-Encoding": "gzip, deflate",
-}
+def _sec_headers() -> Dict[str, str]:
+    ua = os.environ.get("SEC_USER_AGENT", "").strip() or "StockDataSaveQuantResearch quant@stockdatasave.app"
+    return {
+        "User-Agent": ua,
+        "Accept": "application/json",
+        "Accept-Encoding": "gzip, deflate",
+    }
 
 MIN_FILED_DATE = "2018-01-01"
 ALLOWED_FORMS = {"10-Q", "10-K", "20-F", "6-K", "10-Q/A", "10-K/A", "20-F/A"}
@@ -199,16 +202,19 @@ def _http_get_json(url: str, headers: Dict[str, str], params: Optional[Dict[str,
             if r.status_code == 200:
                 return r.json()
             if r.status_code in (429, 500, 502, 503, 504):
+                print(f"    [HTTP {r.status_code}] {url} retry {attempt+1}/3", flush=True)
                 time.sleep(2.0 * (attempt + 1))
                 continue
+            print(f"    [HTTP {r.status_code}] {url}: {r.text[:200]}", flush=True)
             return None
-        except requests.RequestException:
+        except requests.RequestException as exc:
+            print(f"    [REQ ERR] {url}: {type(exc).__name__}: {str(exc)[:120]}", flush=True)
             time.sleep(2.0 * (attempt + 1))
     return None
 
 
 def load_cik_map() -> Dict[str, str]:
-    data = _http_get_json("https://www.sec.gov/files/company_tickers.json", SEC_HEADERS, timeout=25)
+    data = _http_get_json("https://www.sec.gov/files/company_tickers.json", _sec_headers(), timeout=25)
     out: Dict[str, str] = {}
     if isinstance(data, dict):
         for rec in data.values():
@@ -429,7 +435,7 @@ def sync_fundamentals(
             failed.append(sym)
             print(f"  [{idx}/{len(targets)}] {sym}: CIK not found", flush=True)
             continue
-        facts = _http_get_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json", SEC_HEADERS, timeout=25)
+        facts = _http_get_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json", _sec_headers(), timeout=25)
         if not isinstance(facts, dict):
             failed.append(sym)
             print(f"  [{idx}/{len(targets)}] {sym}: companyfacts fetch failed (CIK {cik})", flush=True)
