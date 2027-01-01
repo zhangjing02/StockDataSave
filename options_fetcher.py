@@ -155,6 +155,50 @@ def bs_greeks(
         return None, None, None, None, None
 
 
+def bs_price(spot: float, strike: float, t_years: float, r: float, iv: float, opt_type: str) -> float:
+    """European Black-Scholes option theoretical price."""
+    sqrt_t = math.sqrt(t_years)
+    d1 = (math.log(spot / strike) + (r + 0.5 * iv * iv) * t_years) / (iv * sqrt_t)
+    d2 = d1 - iv * sqrt_t
+    disc = math.exp(-r * t_years)
+    if opt_type == "call":
+        return spot * _norm_cdf(d1) - strike * disc * _norm_cdf(d2)
+    return strike * disc * _norm_cdf(-d2) - spot * _norm_cdf(-d1)
+
+
+def solve_bs_iv(
+    market_price: float,
+    spot: float,
+    strike: float,
+    t_years: float,
+    r: float,
+    opt_type: str,
+) -> Optional[float]:
+    """Pure-Python bisection solver for Black-Scholes implied volatility."""
+    if market_price <= 0 or spot <= 0 or strike <= 0 or t_years < (1.0 / 365.0):
+        return None
+    intrinsic = max(0.0, spot - strike) if opt_type == "call" else max(0.0, strike - spot)
+    upper = spot if opt_type == "call" else strike
+    if market_price <= intrinsic + 0.01 or market_price >= upper:
+        return None
+    lo, hi = 0.01, 5.0
+    p_lo = bs_price(spot, strike, t_years, r, lo, opt_type)
+    p_hi = bs_price(spot, strike, t_years, r, hi, opt_type)
+    if market_price < p_lo or market_price > p_hi:
+        return None
+    for _ in range(40):
+        mid_iv = 0.5 * (lo + hi)
+        px = bs_price(spot, strike, t_years, r, mid_iv, opt_type)
+        diff = px - market_price
+        if abs(diff) < 1e-5:
+            return round(mid_iv, 6)
+        if diff > 0:
+            hi = mid_iv
+        else:
+            lo = mid_iv
+    return round(0.5 * (lo + hi), 6)
+
+
 def _sf(v: Any) -> Optional[float]:
     if v is None or v == "":
         return None
@@ -413,11 +457,17 @@ def fetch_symbol_alpaca(
             }
         )
 
-    # Infer spot from put-call parity if missing
+    # Infer spot from put-call parity if missing; solve missing IV and fill BS Greeks
     spot = spot_hint if (spot_hint and spot_hint > 0) else _infer_spot_pcp(raw_rows)
     if spot and spot > 0:
         for r in raw_rows:
             r["spot"] = round(spot, 4)
+            if r["iv"] is None and r["dte"] >= 1:
+                px = r["mid"] if (r["mid"] and r["mid"] > 0) else r["last_price"]
+                if px and px > 0:
+                    solved = solve_bs_iv(px, spot, r["strike"], r["dte"] / 365.0, risk_free, r["option_type"])
+                    if solved is not None:
+                        r["iv"] = solved
             if r["delta"] is None and r["iv"] is not None and r["dte"] >= 0:
                 t_yrs = max(r["dte"], 0.5) / 365.0
                 d, g, th, vg, rh = bs_greeks(spot, r["strike"], t_yrs, risk_free, r["iv"], r["option_type"])
@@ -486,6 +536,8 @@ def fetch_symbol_yfinance(
                 iv = _sf(rec.get("impliedVolatility"))
                 if iv is not None and iv <= 0:
                     iv = None
+                if iv is None and spot and spot > 0 and dte_val >= 1:
+                    iv = solve_bs_iv(mid or last_px, spot, strike, dte_val / 365.0, risk_free, opt_type)
                 spread_pct = round((ask - bid) / mid * 100.0, 2) if (mid > 0 and ask >= bid > 0) else None
                 d = g = th = vg = rh = None
                 if spot and spot > 0 and iv is not None:
@@ -562,8 +614,21 @@ def enrich_changes(rows: List[Dict[str, Any]], prev_rows: Optional[List[Dict[str
         notional = float(r.get("notional_vol") or 0.0)
         d_oi_abs = abs(r["delta_oi"]) if r["delta_oi"] is not None else 0
         if vol >= 100 and notional >= 10000.0:
-            score = math.log10(max(notional, 1.0)) * min(ratio, 20.0) + (0.002 * d_oi_abs)
-            r["unusual_score"] = round(score, 3)
+            eff_ratio = min(ratio, 5.0 if oi == 0 else 20.0)
+            base_score = math.log10(max(notional, 1.0)) * eff_ratio + (0.002 * d_oi_abs)
+            # Down-weight deep ITM stock-replacement blocks relative to directional sweeps
+            delta_val = _sf(r.get("delta"))
+            spot_val = _sf(r.get("spot"))
+            mid_val = _sf(r.get("mid")) or _sf(r.get("last_price")) or 0.0
+            if delta_val is not None:
+                is_deep_itm = abs(delta_val) > 0.85
+                is_lotto = abs(delta_val) < 0.08
+                weight = 0.15 if is_deep_itm else (0.5 if is_lotto else 1.0)
+            elif spot_val and spot_val > 0 and mid_val >= 0.35 * spot_val:
+                weight = 0.15
+            else:
+                weight = 1.0
+            r["unusual_score"] = round(base_score * weight, 3)
         else:
             r["unusual_score"] = 0.0
 

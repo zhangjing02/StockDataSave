@@ -47,6 +47,7 @@ def audit_lake(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, A
         for k in ("stocks", "cn_stocks", "etfs", "crypto"):
             target_syms.extend(list(wl.get(k, [])))
     us_target_count = len(set(list((wl or {}).get("stocks", [])) + list((wl or {}).get("etfs", []))))
+    us_stock_count = len(set(list((wl or {}).get("stocks", []))))
     if isinstance(sm, dict):
         target_syms.extend(list((sm.get("benchmarks") or {}).keys()))
     target_syms = list(dict.fromkeys([s.strip() for s in target_syms if str(s).strip()]))
@@ -192,6 +193,21 @@ def audit_lake(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, A
     elif opt_covered < us_target_count:
         issues.append({"severity": "warn", "domain": "options", "symbol": "OPTIONS", "message": f"Options coverage {opt_covered}/{us_target_count} symbols"})
 
+    # Audit PIT Fundamentals & Regression Panel
+    fund_doc, _ = client.get_json("fundamentals/latest_fundamentals.json")
+    fund_covered = len((fund_doc or {}).get("symbols") or {}) if isinstance(fund_doc, dict) else 0
+    fund_rows = int((fund_doc or {}).get("total_rows") or 0) if isinstance(fund_doc, dict) else 0
+    fund_ca = int((fund_doc or {}).get("corporate_actions_count") or 0) if isinstance(fund_doc, dict) else 0
+    fund_gen = str((fund_doc or {}).get("generated_at") or "") if isinstance(fund_doc, dict) else ""
+
+    panel_doc, _ = client.get_json("features/panel_meta.json")
+    panel_rows = int((panel_doc or {}).get("rows") or 0) if isinstance(panel_doc, dict) else 0
+    panel_syms = int((panel_doc or {}).get("symbols") or 0) if isinstance(panel_doc, dict) else 0
+    panel_mb = float((panel_doc or {}).get("parquet_mb") or 0.0) if isinstance(panel_doc, dict) else 0.0
+    panel_min = str((panel_doc or {}).get("date_min") or "") if isinstance(panel_doc, dict) else ""
+    panel_max = str((panel_doc or {}).get("date_max") or "") if isinstance(panel_doc, dict) else ""
+    panel_gen = str((panel_doc or {}).get("generated_at") or "") if isinstance(panel_doc, dict) else ""
+
     # Weighted health score (0..100)
     bar_score = (bars_ok / max(len(target_syms), 1)) * 55.0
     tf_score = (sum(tf_coverage.values()) / max(len(target_syms) * 5, 1)) * 15.0
@@ -226,6 +242,21 @@ def audit_lake(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, A
             "avg_greeks_coverage_pct": opt_greeks_cov,
             "latest_dt": opt_latest_dt,
             "snapshot_mode": opt_mode,
+        },
+        "fundamentals": {
+            "covered_symbols": fund_covered,
+            "target_symbols": us_stock_count,
+            "total_rows": fund_rows,
+            "corporate_actions_count": fund_ca,
+            "generated_at": fund_gen,
+        },
+        "panel": {
+            "rows": panel_rows,
+            "symbols": panel_syms,
+            "date_min": panel_min,
+            "date_max": panel_max,
+            "parquet_mb": panel_mb,
+            "generated_at": panel_gen,
         },
         "issue_count": len(issues),
         "issues": issues[:80],

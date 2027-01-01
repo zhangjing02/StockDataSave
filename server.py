@@ -648,6 +648,7 @@ async def api_v1_options_flow(
     dt: Optional[str] = Query(None),
     symbol: Optional[str] = Query(None),
     option_type: Optional[str] = Query(None),
+    directional_only: bool = Query(False),
     limit: int = Query(100, ge=1, le=500),
 ):
     target_dt = dt.strip()[:10] if dt else ""
@@ -664,8 +665,13 @@ async def api_v1_options_flow(
     if option_type:
         ot = option_type.strip().lower()
         rows = [r for r in rows if str(r.get("option_type") or "").lower() == ot]
+    if directional_only:
+        rows = [
+            r for r in rows
+            if r.get("delta") is not None and not math.isnan(float(r["delta"])) and 0.10 <= abs(float(r["delta"])) <= 0.85
+        ]
     return _ok(
-        {"dt": target_dt, "count": len(rows), "flow": rows[:limit]},
+        {"dt": target_dt, "count": len(rows), "directional_only": directional_only, "flow": rows[:limit]},
         source=src,
     )
 
@@ -711,6 +717,69 @@ async def api_v1_macro_series(
     return _ok(
         {"latest": latest, "series": series_map, "breadth": breadth_out},
         source="r2" if (lsrc == "r2" or fsrc == "r2") else "local",
+    )
+
+
+@app.get("/api/v1/fundamentals/pit")
+async def api_v1_fundamentals_pit(symbol: Optional[str] = Query(None)):
+    summary, ssrc = r2.get_json("fundamentals/latest_fundamentals.json")
+    if not symbol:
+        if not summary:
+            return _err("fundamentals/latest_fundamentals.json not found in R2 yet", status_code=404)
+        return _ok(summary, source=ssrc)
+
+    sym = symbol.strip().upper()
+    all_rows, fsrc = r2.get_parquet_rows("fundamentals/pit_financials.parquet")
+    filings = [r for r in all_rows if str(r.get("symbol") or "").upper() == sym]
+    filings.sort(key=lambda r: (str(r.get("filed_date") or ""), str(r.get("period_end") or "")), reverse=True)
+    ca_rows, _ = r2.get_parquet_rows("fundamentals/corporate_actions.parquet")
+    actions = [r for r in ca_rows if str(r.get("symbol") or "").upper() == sym]
+    actions.sort(key=lambda r: str(r.get("ex_date") or ""), reverse=True)
+    latest = ((summary or {}).get("symbols") or {}).get(sym) if isinstance(summary, dict) else (filings[0] if filings else None)
+    if not latest and not filings:
+        return _err(f"No PIT fundamentals found for {sym}", status_code=404)
+    return _ok(
+        {"symbol": sym, "latest": latest, "filings": filings[:40], "corporate_actions": actions[:40]},
+        source="r2" if (ssrc == "r2" or fsrc == "r2") else "local",
+    )
+
+
+@app.get("/api/v1/features/panel")
+async def api_v1_features_panel(
+    symbol: Optional[str] = Query(None),
+    start: Optional[str] = Query("2024-01-01"),
+    end: Optional[str] = Query(None),
+    limit: int = Query(252, ge=1, le=2000),
+):
+    meta, msrc = r2.get_json("features/panel_meta.json")
+    rows, psrc = r2.get_parquet_rows("features/daily_panel.parquet")
+    if not meta and not rows:
+        return _err("features/daily_panel.parquet not found in R2 yet", status_code=404)
+
+    if symbol:
+        sym = symbol.strip().upper()
+        s_dt = start.strip()[:10] if start else ""
+        e_dt = end.strip()[:10] if end else ""
+        filtered = [
+            r for r in rows
+            if str(r.get("symbol") or "").upper() == sym
+            and (not s_dt or str(r.get("date") or "")[:10] >= s_dt)
+            and (not e_dt or str(r.get("date") or "")[:10] <= e_dt)
+        ]
+        if len(filtered) > limit:
+            filtered = filtered[-limit:]
+        return _ok(
+            {"meta": meta, "symbol": sym, "count": len(filtered), "rows": filtered},
+            source="r2" if (msrc == "r2" or psrc == "r2") else "local",
+        )
+
+    max_dt = str((meta or {}).get("date_max") or "")
+    if not max_dt and rows:
+        max_dt = max(str(r.get("date") or "")[:10] for r in rows)
+    latest_cs = [r for r in rows if str(r.get("date") or "")[:10] == max_dt]
+    return _ok(
+        {"meta": meta, "date": max_dt, "count": len(latest_cs), "latest_cross_section": latest_cs},
+        source="r2" if (msrc == "r2" or psrc == "r2") else "local",
     )
 
 

@@ -423,6 +423,9 @@ function onSelectSymbol(sym) {
   if (window.CzscV1Module && typeof window.CzscV1Module.setActiveSymbol === 'function') {
     window.CzscV1Module.setActiveSymbol(sym);
   }
+  if (window.OptionsMonitorModule && typeof window.OptionsMonitorModule.setActiveSymbol === 'function') {
+    window.OptionsMonitorModule.setActiveSymbol(sym);
+  }
   
   loadChartData(state.symbol, state.tf);
 }
@@ -437,7 +440,7 @@ function switchMainTab(tabId) {
   
   document.getElementById('tab' + tabId.charAt(0).toUpperCase() + tabId.slice(1)).style.display = 'block';
   // Match nav item index
-  const navIndexMap = { 'chart': 0, 'lab': 1, 'lowerShadow': 2, 'eval': 3, 'news': 4 };
+  const navIndexMap = { 'chart': 0, 'lab': 1, 'lowerShadow': 2, 'eval': 3, 'options': 4, 'news': 5 };
   if(navItems[navIndexMap[tabId]]) navItems[navIndexMap[tabId]].classList.add('active');
   
   if(tabId === 'chart') {
@@ -468,6 +471,10 @@ function switchMainTab(tabId) {
       } else {
         window.CzscV1Module.renderPage();
       }
+    }
+  } else if (tabId === 'options') {
+    if (window.OptionsMonitorModule) {
+      window.OptionsMonitorModule.ensureSymbolSynced(state.symbol);
     }
   } else if (tabId === 'news') {
     loadNews();

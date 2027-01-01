@@ -95,6 +95,7 @@ jobs:
           if [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
             python macro_fetcher.py
             python options_fetcher.py --mode eod
+            python build_daily_panel.py
             python data_quality_audit.py
           else
             echo "R2 secrets not configured; skipping macro/options/audit sync."

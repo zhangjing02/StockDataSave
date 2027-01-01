@@ -68,6 +68,7 @@
               <div class="nav-item" onclick="switchMainTab('lab')"><i class="fas fa-flask"></i> 策略实验室 <span class="badge">PRO</span></div>
               <div class="nav-item" onclick="switchMainTab('lowerShadow')"><i class="fas fa-anchor"></i> 长下影研究 <span class="badge">NEW</span></div>
               <div class="nav-item" onclick="switchMainTab('eval')"><i class="fas fa-clipboard-check"></i> 预测复盘统计 <span class="badge">STAT</span></div>
+              <div class="nav-item" onclick="switchMainTab('options')"><i class="fas fa-layer-group"></i> 期权与数据监控 <span class="badge">LIVE</span></div>
               <div class="nav-item" onclick="switchMainTab('news')"><i class="fas fa-newspaper"></i> 财经新闻</div>
             </nav>
 
@@ -158,7 +159,7 @@
              <span id="headerSymbolName" class="header-ticker">Apple Inc. (AAPL)</span>
           </div>
           <div class="header-right">
-            <span id="apiStatusPill" class="api-status-pill loading" title="数据源与后端 API 状态">
+            <span id="apiStatusPill" class="api-status-pill loading" onclick="switchMainTab('options')" style="cursor:pointer;" title="点击打开期权与数据湖监控中心">
               <span class="api-dot"></span><span class="api-label">连接后端...</span>
             </span>
             <button type="button" id="evalCenterBtn" class="header-pill-btn" onclick="switchMainTab('eval')" title="查看历史预测命中/失败统计与多策略行情对比">
@@ -399,6 +400,9 @@ results = on_calculate(df)
           <!-- Historical Prediction Evaluation & Multi-Strategy Tab -->
           <div id="tabEval" class="chart-tab-content strategy-eval-page" style="display:none;"></div>
 
+          <!-- Options, Macro, PIT Fundamentals & Data Quality Tab -->
+          <div id="tabOptions" class="chart-tab-content options-monitor-page" style="display:none;"></div>
+
           <!-- News Content Tab -->
           <div id="tabNews" class="chart-tab-content" style="display:none;">
             <div class="news-container">
@@ -424,6 +428,7 @@ results = on_calculate(df)
   <script src="czsc_v4_engine.js"></script>
   <script src="czsc_v5_engine.js"></script>
   <script src="czsc_v6_engine.js"></script>
+  <script src="options_monitor.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

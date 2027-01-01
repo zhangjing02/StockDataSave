@@ -1,0 +1,56 @@
+name: Weekly PIT Fundamentals & Feature Panel (R2)
+
+on:
+  schedule:
+    # 每周日 UTC 06:00 刷新 SEC EDGAR PIT 财报、分红拆股与回归特征宽表
+    - cron: '0 6 * * 0'
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: 'Optional comma-separated US stock symbols (blank = all 54)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: weekly-fundamentals-panel
+  cancel-in-progress: true
+
+jobs:
+  sync-fundamentals-panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Sync SEC EDGAR PIT Financials, Daily Panel & Audit
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PREFIX: ${{ secrets.R2_PREFIX }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SYMBOLS_INPUT: ${{ inputs.symbols }}
+        run: |
+          if [ -n "${SYMBOLS_INPUT:-}" ]; then
+            python fundamentals_fetcher.py --symbols "$SYMBOLS_INPUT"
+          else
+            python fundamentals_fetcher.py
+          fi
+          python build_daily_panel.py
+          python data_quality_audit.py
