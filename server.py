@@ -55,13 +55,23 @@ def _utc_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _clean_json_val(val: Any) -> Any:
+    if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
+        return None
+    if isinstance(val, dict):
+        return {k: _clean_json_val(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_clean_json_val(v) for v in val]
+    return val
+
+
 def _ok(data: Any, source: Optional[str] = None, extra_meta: Optional[Dict[str, Any]] = None, status_code: int = 200) -> JSONResponse:
     meta: Dict[str, Any] = {"ts": _utc_iso()}
     if source:
         meta["source"] = source
     if extra_meta:
         meta.update(extra_meta)
-    return JSONResponse(status_code=status_code, content={"ok": True, "data": data, "meta": meta})
+    return JSONResponse(status_code=status_code, content=_clean_json_val({"ok": True, "data": data, "meta": meta}))
 
 
 def _err(msg: str, status_code: int = 400) -> JSONResponse:
@@ -562,6 +572,154 @@ async def api_v1_eval_ledger(
         },
         source=src,
     )
+
+
+# ── /api/v1/ Options, Macro & Data Quality ──────────────────
+
+@app.get("/api/v1/options/summary")
+async def api_v1_options_summary(symbol: Optional[str] = Query(None)):
+    doc, src = r2.get_json("options/latest_summary.json")
+    if not symbol:
+        if not doc:
+            return _err("options/latest_summary.json not found in R2 yet", status_code=404)
+        return _ok(doc, source=src)
+    sym = symbol.strip().upper()
+    latest = ((doc or {}).get("symbols") or {}).get(sym) if isinstance(doc, dict) else None
+    hist, hsrc = r2.get_parquet_rows(f"options/summary/{sym}.parquet")
+    if latest is None and not hist:
+        return _err(f"No options summary found for {sym}", status_code=404)
+    return _ok(
+        {"symbol": sym, "latest": latest, "history": hist},
+        source="r2" if (src == "r2" or hsrc == "r2") else "local",
+    )
+
+
+@app.get("/api/v1/options/chain")
+async def api_v1_options_chain(
+    symbol: str = Query(..., min_length=1),
+    dt: Optional[str] = Query(None),
+    expiration: Optional[str] = Query(None),
+    option_type: Optional[str] = Query(None),
+    min_oi: int = Query(0, ge=0),
+    min_vol: int = Query(0, ge=0),
+    limit: int = Query(500, ge=1, le=5000),
+):
+    sym = symbol.strip().upper()
+    target_dt = dt.strip()[:10] if dt else ""
+    if not target_dt:
+        doc, _ = r2.get_json("options/latest_summary.json")
+        target_dt = str((doc or {}).get("latest_dt") or "")
+    if not target_dt:
+        return _err("No options snapshot date available yet", status_code=404)
+
+    rows, src = r2.get_parquet_rows(f"options/chains/dt={target_dt}/{sym}.parquet")
+    if not rows:
+        return _err(f"No options chain found for {sym} on {target_dt}", status_code=404)
+
+    expirations = sorted(set(str(r.get("expiration") or "") for r in rows if r.get("expiration")))
+    filtered = rows
+    if expiration:
+        e = expiration.strip()[:10]
+        filtered = [r for r in filtered if str(r.get("expiration") or "")[:10] == e]
+    if option_type:
+        ot = option_type.strip().lower()
+        filtered = [r for r in filtered if str(r.get("option_type") or "").lower() == ot]
+    if min_oi > 0:
+        filtered = [r for r in filtered if int(r.get("open_interest") or 0) >= min_oi]
+    if min_vol > 0:
+        filtered = [r for r in filtered if int(r.get("volume") or 0) >= min_vol]
+
+    filtered.sort(key=lambda r: (str(r.get("expiration") or ""), float(r.get("strike") or 0.0), str(r.get("option_type") or "")))
+    return _ok(
+        {
+            "symbol": sym,
+            "dt": target_dt,
+            "total_contracts": len(rows),
+            "filtered_count": len(filtered),
+            "expirations": expirations,
+            "contracts": filtered[:limit],
+        },
+        source=src,
+    )
+
+
+@app.get("/api/v1/options/flow")
+async def api_v1_options_flow(
+    dt: Optional[str] = Query(None),
+    symbol: Optional[str] = Query(None),
+    option_type: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+):
+    target_dt = dt.strip()[:10] if dt else ""
+    if not target_dt:
+        doc, _ = r2.get_json("options/latest_summary.json")
+        target_dt = str((doc or {}).get("latest_dt") or "")
+    if not target_dt:
+        return _err("No options flow date available yet", status_code=404)
+
+    rows, src = r2.get_parquet_rows(f"options/flow/dt={target_dt}.parquet")
+    if symbol:
+        s = symbol.strip().upper()
+        rows = [r for r in rows if str(r.get("underlying") or "").upper() == s]
+    if option_type:
+        ot = option_type.strip().lower()
+        rows = [r for r in rows if str(r.get("option_type") or "").lower() == ot]
+    return _ok(
+        {"dt": target_dt, "count": len(rows), "flow": rows[:limit]},
+        source=src,
+    )
+
+
+@app.get("/api/v1/macro/series")
+async def api_v1_macro_series(
+    ids: Optional[str] = Query(None),
+    start: Optional[str] = Query("2020-01-01"),
+    end: Optional[str] = Query(None),
+    include_breadth: bool = Query(True),
+):
+    latest, lsrc = r2.get_json("macro/latest_macro.json")
+    fred_rows, fsrc = r2.get_parquet_rows("macro/fred_daily.parquet")
+    if not latest and not fred_rows:
+        return _err("Macro data not found in R2 yet", status_code=404)
+
+    id_set = {x.strip().upper() for x in ids.split(",") if x.strip()} if ids else None
+    s_dt = start.strip()[:10] if start else ""
+    e_dt = end.strip()[:10] if end else ""
+    series_map: Dict[str, List[Dict[str, Any]]] = {}
+    for r in fred_rows:
+        sid = str(r.get("series_id") or "")
+        if id_set and sid.upper() not in id_set:
+            continue
+        dt_val = str(r.get("date") or "")[:10]
+        if s_dt and dt_val < s_dt:
+            continue
+        if e_dt and dt_val > e_dt:
+            continue
+        series_map.setdefault(sid, []).append({"date": dt_val, "value": r.get("value")})
+
+    breadth_out: List[Dict[str, Any]] = []
+    if include_breadth:
+        b_rows, _ = r2.get_parquet_rows("macro/breadth_daily.parquet")
+        for r in b_rows:
+            dt_val = str(r.get("date") or "")[:10]
+            if s_dt and dt_val < s_dt:
+                continue
+            if e_dt and dt_val > e_dt:
+                continue
+            breadth_out.append(r)
+
+    return _ok(
+        {"latest": latest, "series": series_map, "breadth": breadth_out},
+        source="r2" if (lsrc == "r2" or fsrc == "r2") else "local",
+    )
+
+
+@app.get("/api/v1/data/quality")
+async def api_v1_data_quality():
+    doc, src = r2.get_json("reports/data_quality.json", os.path.join(DATA_DIR, "data_quality.json"))
+    if not doc:
+        return _err("data_quality.json not found yet", status_code=404)
+    return _ok(doc, source=src)
 
 
 # ── /api/v1/ Workspace CRUD (SQLite persisted, write-auth) ───

@@ -1,0 +1,65 @@
+name: US Options OI Morning Sync
+
+on:
+  schedule:
+    # 工作日 UTC 13:30（OCC 隔夜结算 Open Interest 后，美股开盘前）
+    - cron: '30 13 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Snapshot mode (oi_morning or eod)'
+        required: false
+        default: 'oi_morning'
+        type: choice
+        options:
+          - oi_morning
+          - eod
+      symbols:
+        description: 'Optional comma-separated symbols subset (blank = all 65)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: options-oi-morning-sync
+  cancel-in-progress: true
+
+jobs:
+  sync-options:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run US Options Collector & Data Quality Audit
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PREFIX: ${{ secrets.R2_PREFIX }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          MODE_INPUT: ${{ inputs.mode }}
+          SYMBOLS_INPUT: ${{ inputs.symbols }}
+        run: |
+          MODE="${MODE_INPUT:-oi_morning}"
+          if [ -n "${SYMBOLS_INPUT:-}" ]; then
+            python options_fetcher.py --mode "$MODE" --symbols "$SYMBOLS_INPUT"
+          else
+            python options_fetcher.py --mode "$MODE"
+          fi
+          python data_quality_audit.py

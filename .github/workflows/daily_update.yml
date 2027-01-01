@@ -2,8 +2,8 @@ name: Daily Stock Data Update (CZSC Format)
 
 on:
   schedule:
-    # 每天美东时间晚上 17:00 运行（冬令时 UTC22 / 夏令时 UTC21，当前配置固定 UTC22）
-    - cron: '0 22 * * 1-5'
+    # 美股收盘后 +30m（冬令时 UTC21:30 / 夏令时 UTC21:30，覆盖盘后量价、期权链 EOD 与宏观因子）
+    - cron: '30 21 * * 1-5'
   workflow_dispatch:
     # 允许手动触发
     inputs:
@@ -80,6 +80,24 @@ jobs:
             python sync_r2_lake.py
           else
             echo "R2 secrets not configured; skipping R2 sync."
+          fi
+
+      - name: Sync Macro, US Options (EOD) & Data Quality to R2 (optional)
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PREFIX: ${{ secrets.R2_PREFIX }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
+            python macro_fetcher.py
+            python options_fetcher.py --mode eod
+            python data_quality_audit.py
+          else
+            echo "R2 secrets not configured; skipping macro/options/audit sync."
           fi
 
       - name: Commit and push to data-sync branch

@@ -291,6 +291,58 @@ class R2LakeClient:
                 self._cache.pop(f"bytes:{rel_key}", None)
                 self._cache.pop(f"bars:{rel_key}", None)
                 self._cache.pop(f"json:{rel_key}", None)
+                self._cache.pop(f"pq:{rel_key}", None)
+
+    def list_keys(self, rel_prefix: str = "") -> List[str]:
+        if not self.is_configured():
+            return []
+        clean = str(rel_prefix or "").replace("\\", "/").strip("/")
+        if clean and ".." in clean.split("/"):
+            raise ValueError(f"Refusing unsafe R2 relative prefix: {rel_prefix!r}")
+        full_prefix = f"{self.prefix}/{clean}" if clean else f"{self.prefix}/"
+        if clean and not full_prefix.endswith("/"):
+            full_prefix += "/"
+        base_prefix = f"{self.prefix}/"
+        s3 = self._client()
+        paginator = s3.get_paginator("list_objects_v2")
+        keys: List[str] = []
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=full_prefix):
+            for obj in page.get("Contents", []):
+                k = str(obj.get("Key", ""))
+                if k.startswith(base_prefix):
+                    keys.append(k[len(base_prefix):])
+        return sorted(keys)
+
+    def put_parquet_table(self, rel_key: str, table: pa.Table) -> int:
+        buf = io.BytesIO()
+        pq.write_table(table, buf, compression="zstd")
+        data = buf.getvalue()
+        self.put_bytes(rel_key, data, content_type="application/octet-stream")
+        return len(data)
+
+    def get_parquet_table(self, rel_key: str) -> Optional[pa.Table]:
+        if not self.is_configured():
+            return None
+        raw = self.get_bytes(rel_key)
+        if raw is None:
+            return None
+        return pq.read_table(io.BytesIO(raw))
+
+    def get_parquet_rows(self, rel_key: str, use_cache: bool = True) -> Tuple[List[Dict[str, Any]], str]:
+        ck = f"pq:{rel_key}"
+        if use_cache:
+            hit, val = self._cache_get(ck)
+            if hit:
+                return val, "r2"
+        if not self.is_configured():
+            return [], "missing"
+        table = self.get_parquet_table(rel_key)
+        if table is None:
+            return [], "missing"
+        rows = table.to_pylist()
+        if use_cache:
+            self._cache_set(ck, rows)
+        return rows, "r2"
 
     def put_bytes(self, rel_key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
         full = self._full_key(rel_key)
