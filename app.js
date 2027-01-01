@@ -141,6 +141,9 @@ function bootstrap() {
   if (window.CzscV1Module && typeof window.CzscV1Module.initBenchmark === 'function') {
     window.CzscV1Module.initBenchmark();
   }
+  if (window.CzscV2Module && typeof window.CzscV2Module.initBenchmark === 'function') {
+    window.CzscV2Module.initBenchmark();
+  }
   loadMarketInfo().then(() => {
       loadChartData(state.symbol, state.tf);
   });

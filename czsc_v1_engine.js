@@ -535,6 +535,9 @@
   }
 
   function getChartOverlayData(bars, rawConfig) {
+    if (runtime.activeStage === 'v2' && root.CzscV2Module && typeof root.CzscV2Module.getChartOverlayData === 'function') {
+      return root.CzscV2Module.getChartOverlayData(bars);
+    }
     if (!Array.isArray(bars) || bars.length < 10) return { biPoints: [], ubiPoints: [], markers: [], result: null };
     const cfg = rawConfig || runtime.activeConfig;
     const res = analyzeCzscV1(bars, cfg);
@@ -576,12 +579,16 @@
     bars: [],
     cacheDaily: {},
     benchmark: null,
+    activeStage: 'v1',
     activePresetId: 'v1_new_6k',
     activeConfig: { enableInclude: true, minBiLen: 6, fxStrength: 'all' },
     loading: false,
   };
 
   function getActiveLabel() {
+    if (runtime.activeStage === 'v2' && root.CzscV2Module && typeof root.CzscV2Module.getActiveLabel === 'function') {
+      return root.CzscV2Module.getActiveLabel();
+    }
     const p = V1_PRESETS.find(x => x.id === runtime.activePresetId);
     if (p) return p.label;
     return `${runtime.activeConfig.enableInclude ? '含处理' : '无包含'}·${runtime.activeConfig.minBiLen}K`;
@@ -732,10 +739,33 @@
     renderPage();
   }
 
+  function syncStageParamVisibility() {
+    if (typeof document === 'undefined') return;
+    const hideV1 = runtime.activeStage === 'v2';
+    document.querySelectorAll('.czsc-v1-param').forEach(el => {
+      el.classList.toggle('czsc-v1-hidden', hideV1);
+    });
+  }
+
+  function selectStage(stage) {
+    if (stage !== 'v1' && stage !== 'v2') return;
+    runtime.activeStage = stage;
+    syncStageParamVisibility();
+    updateSidebarVerBadge();
+    if (typeof root.loadSignals === 'function') {
+      root.loadSignals(runtime.symbol, root.currentTF || '1d');
+    }
+    renderPage();
+  }
+
   function buildStageTabsHtml() {
     const el = document.getElementById('czscStageTabs');
     if (!el) return;
-    el.innerHTML = `<button type="button" class="czsc-stage-tab active">V1 几何底座</button>`;
+    el.innerHTML = `
+      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v1' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v1')">V1 几何底座</button>
+      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v2' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v2')">V2 笔结束五流派</button>
+    `;
+    syncStageParamVisibility();
   }
 
   function buildHeaderBar(sym) {
@@ -779,7 +809,7 @@
         <div class="ls-table-wrap">
           <table class="ls-table">
             <thead>
-              <tr><th>版本</th><th>买 / 卖信号</th><th>确认滞后</th><th>笔破坏率</th><th>5日上涨(超额)</th><th>10日上涨(超额)</th><th>波段胜率</th><th>盈亏比</th><th>中位年化</th><th>中位回撤</th><th>中位夏普</th></tr>
+              <tr><th>版本</th><th>买/卖</th><th>滞后</th><th>破位率</th><th>5日(超额)</th><th>10日(超额)</th><th>胜率(笔)</th><th>盈亏比</th><th>中位年化</th><th>中位回撤</th><th>夏普</th></tr>
             </thead>
             <tbody>${rows}</tbody>
           </table>
@@ -789,6 +819,10 @@
   }
 
   function renderPage() {
+    if (runtime.activeStage === 'v2' && root.CzscV2Module && typeof root.CzscV2Module.renderV2Page === 'function') {
+      root.CzscV2Module.renderV2Page();
+      return;
+    }
     const resPanel = document.getElementById('backtestResults');
     if (!resPanel) return;
     const sym = runtime.symbol || root.currentSymbol || 'AAPL';
@@ -871,7 +905,7 @@
 
       <div class="sr-grid">
         <div class="sr-card"><div class="sr-label">累计收益率</div><div class="sr-val ${activeBt.cumReturn >= 0 ? 'up' : 'down'}">${pctStr(activeBt.cumReturn * 100, 2)}</div></div>
-        <div class="sr-card"><div class="sr-label">年化 / 夏普</div><div class="sr-val">${pctStr(activeBt.cagr * 100, 1)}</div><div class="ls-tiny">Sharpe ${round2(activeBt.sharpe)}</div></div>
+        <div class="sr-card"><div class="sr-label">年化 / 夏普</div><div class="sr-val ${activeBt.cagr >= 0 ? 'up' : 'down'}">${pctStr(activeBt.cagr * 100, 1)}</div><div class="ls-tiny">Sharpe ${round2(activeBt.sharpe)}</div></div>
         <div class="sr-card"><div class="sr-label">最大回撤</div><div class="sr-val down">${pctStr(activeBt.mdd * 100, 2)}</div></div>
         <div class="sr-card"><div class="sr-label">胜率 / 盈亏比</div><div class="sr-val">${round1(activeBt.winRate * 100)}%</div><div class="ls-tiny">PF ${round2(activeBt.profitFactor)} · ${activeBt.totalTrades} 笔</div></div>
         <div class="sr-card"><div class="sr-label">笔数 / 确认滞后</div><div class="sr-val">${activeRes.summary.biCount} 笔</div><div class="ls-tiny">平均滞后 ${activeRes.summary.avgLagBars}K · 破位率 ${activeRes.summary.biBreakRate}%</div></div>
@@ -946,6 +980,10 @@
     round2,
     currencySymbol,
     buildSymbolSelectHtml,
+    selectStage,
+    buildStageTabsHtml,
+    updateSidebarVerBadge,
+    getActiveStage: () => runtime.activeStage,
     getActiveConfig: () => ({ ...runtime.activeConfig }),
     getActiveLabel,
     getRuntimeBars: () => runtime.bars || [],

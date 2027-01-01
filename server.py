@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import run_lower_shadow_scan as ls
 import run_czsc_v1_benchmark as v1
+import run_czsc_v2_benchmark as v2
 
 app = FastAPI(title="Chanlun Quant Server")
 
@@ -30,7 +31,41 @@ async def calculate_signals(symbol: str, tf: str, config: dict | None = None):
         if not bars:
             return {"error": "Empty data"}
 
-        res = v1.analyze_czsc_v1(bars, config)
+        cfg = config or {}
+        stage = cfg.get("stage", "v1")
+        if stage == "v2":
+            method_id = cfg.get("v2_method", "v2a_pause")
+            res = v2.analyze_czsc_v2(bars, method_id=method_id)
+            meta = v2.V2_PRESET_MAP[method_id]
+            markers = []
+            for s in res["signals"]:
+                is_buy = s["direction"] == "buy"
+                short_label = s["sub_tag"] if method_id == "v2d_mini_zs" else meta["short_tag"]
+                markers.append({
+                    "time": s["confirm_date"],
+                    "peak_time": s["peak_date"],
+                    "position": "belowBar" if is_buy else "aboveBar",
+                    "color": "#00FFD1" if is_buy else "#FF5E5E",
+                    "shape": "arrowUp" if is_buy else "arrowDown",
+                    "text": f"{'B' if is_buy else 'S'}·{short_label}",
+                    "type": "BuyV2_Confirmed" if is_buy else "SellV2_Confirmed",
+                    "sub_tag": s["sub_tag"],
+                    "lag_bars": s["lag_bars"],
+                    "bi_broken_later": s["bi_broken_later"],
+                    "size": 1,
+                })
+            return {
+                "symbol": symbol,
+                "interval": tf,
+                "stage": "v2",
+                "v2_method": method_id,
+                "last_update": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "bi": res["bis"],
+                "ubi": res["ubi"],
+                "markers": markers,
+            }
+
+        res = v1.analyze_czsc_v1(bars, cfg)
         markers = []
         for s in res["signals"]:
             is_buy = s["direction"] == "buy"
@@ -67,6 +102,8 @@ async def run_strategy(request: Request):
     symbol = payload.get("symbol", "AAPL")
     tf = payload.get("timeframe", "1d")
     cfg = {
+        "stage": payload.get("stage", "v1"),
+        "v2_method": payload.get("v2_method", "v2a_pause"),
         "enable_include": payload.get("enable_include", True),
         "min_bi_len": payload.get("min_bi_len", 6),
         "fx_strength": payload.get("fx_strength", "all"),
