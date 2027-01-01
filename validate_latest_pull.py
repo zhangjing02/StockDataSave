@@ -161,17 +161,22 @@ def _read_csv_summary(csv_path):
         missing_ohlc = [c for c in required_ohlc if c not in normalized]
 
         row_count = 0
+        earliest_dt = None
         latest_dt = None
         for row in reader:
             row_count += 1
             d = _parse_date(row.get(date_col))
-            if d and (latest_dt is None or d > latest_dt):
-                latest_dt = d
+            if d:
+                if earliest_dt is None or d < earliest_dt:
+                    earliest_dt = d
+                if latest_dt is None or d > latest_dt:
+                    latest_dt = d
 
         return {
             "fieldnames": original_fields,
             "missing_ohlc": missing_ohlc,
             "rows": row_count,
+            "earliest_date": earliest_dt,
             "latest_date": latest_dt,
         }
 
@@ -277,6 +282,7 @@ def main():
         )
 
     latest_by_pair = {}
+    csv_summaries = {}
     for ticker, interval in sorted(expected_pairs):
         csv_path = os.path.join(data_dir, f"{ticker}_{interval}.csv")
         if not os.path.isfile(csv_path):
@@ -289,14 +295,30 @@ def main():
             errors.append(
                 f"{ticker}_{interval}.csv missing OHLC columns: {summary['missing_ohlc']}"
             )
-        min_rows = MIN_ROWS_BY_INTERVAL.get(interval, 10)
-        if summary["rows"] < min_rows:
-            errors.append(
-                f"{ticker}_{interval}.csv has too few rows: {summary['rows']} < {min_rows}"
-            )
         if summary["latest_date"] is None:
             errors.append(f"{ticker}_{interval}.csv has no parsable date value")
+        csv_summaries[(ticker, interval)] = summary
         latest_by_pair[(ticker, interval)] = summary["latest_date"]
+
+    for (ticker, interval), summary in sorted(csv_summaries.items()):
+        min_rows = MIN_ROWS_BY_INTERVAL.get(interval, 10)
+        if summary["rows"] >= min_rows:
+            continue
+        if interval in {"1wk", "1mo"}:
+            daily = csv_summaries.get((ticker, "1d"))
+            if daily and daily.get("earliest_date") and daily.get("latest_date"):
+                span_days = (daily["latest_date"] - daily["earliest_date"]).days
+                expected_min_days = min_rows * (7 if interval == "1wk" else 28)
+                min_for_span = max(1, span_days // (7 if interval == "1wk" else 31))
+                if span_days < expected_min_days and summary["rows"] >= min_for_span:
+                    warnings.append(
+                        f"{ticker}_{interval}.csv has {summary['rows']} rows "
+                        f"(bounded by {span_days}d daily history span)"
+                    )
+                    continue
+        errors.append(
+            f"{ticker}_{interval}.csv has too few rows: {summary['rows']} < {min_rows}"
+        )
 
     interval_ref_date = {}
     for interval in TARGET_INTERVALS:
