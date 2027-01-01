@@ -2373,3 +2373,59 @@ input:checked + .sl-slider:before { transform: translateX(16px); background-colo
 .czsc-v1-hidden {
   display: none !important;
 }
+.czsc-v6-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.czsc-v6-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.czsc-v6-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  min-width: 112px;
+}
+.czsc-v6-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.czsc-v6-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--glass-border);
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.16s;
+}
+.czsc-v6-pill input {
+  accent-color: var(--accent-green);
+  margin: 0;
+}
+.czsc-v6-pill.on {
+  color: var(--accent-green);
+  background: rgba(0, 245, 212, 0.13);
+  border-color: rgba(0, 245, 212, 0.45);
+}
+.czsc-v6-pill.risk.on {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+.czsc-v6-pill.risk input {
+  accent-color: #f59e0b;
+}

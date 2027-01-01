@@ -12,6 +12,7 @@ import run_czsc_v2_benchmark as v2
 import run_czsc_v3_benchmark as v3
 import run_czsc_v4_benchmark as v4
 import run_czsc_v5_benchmark as v5
+import run_czsc_v6_benchmark as v6
 
 app = FastAPI(title="Chanlun Quant Server")
 
@@ -36,6 +37,37 @@ async def calculate_signals(symbol: str, tf: str, config: dict | None = None):
 
         cfg = config or {}
         stage = cfg.get("stage", "v1")
+        if stage == "v6":
+            preset_id = cfg.get("v6_preset", "v6e_full_czsc")
+            preset = v6.V6_PRESET_MAP.get(preset_id, v6.V6_PRESETS[-1])
+            sim = v6.simulate_czsc_v6(bars, preset["config"])
+            markers = []
+            for s in sim["signals"]:
+                is_buy = s["direction"] == "buy"
+                markers.append({
+                    "time": s["confirm_date"],
+                    "position": "belowBar" if is_buy else "aboveBar",
+                    "color": "#00FFD1" if is_buy else "#FF5E5E",
+                    "shape": "arrowUp" if is_buy else "arrowDown",
+                    "text": "B·入场" if is_buy else f"S·{s['sub_tag']}",
+                    "type": "BuyV6" if is_buy else "SellV6",
+                    "sub_tag": s["sub_tag"],
+                    "size": 1,
+                })
+            return {
+                "symbol": symbol,
+                "interval": tf,
+                "stage": "v6",
+                "v6_preset": preset["id"],
+                "last_update": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "bi": sim["bis"],
+                "ubi": sim["ubi"],
+                "wk_zs": sim["wk_zss"],
+                "trades": sim["trades"],
+                "exit_counts": sim["exit_counts"],
+                "markers": markers,
+            }
+
         if stage == "v5":
             method_id = cfg.get("v5_method", "v5b_wk_trend_d_bs")
             res = v5.analyze_czsc_v5(bars, method_id=method_id)
@@ -205,6 +237,7 @@ async def run_strategy(request: Request):
         "v3_method": payload.get("v3_method", "v3e_three_bi"),
         "v4_method": payload.get("v4_method", "v4b_vol_bs2"),
         "v5_method": payload.get("v5_method", "v5b_wk_trend_d_bs"),
+        "v6_preset": payload.get("v6_preset", "v6e_full_czsc"),
         "enable_include": payload.get("enable_include", True),
         "min_bi_len": payload.get("min_bi_len", 6),
         "fx_strength": payload.get("fx_strength", "all"),

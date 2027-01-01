@@ -535,6 +535,9 @@
   }
 
   function getChartOverlayData(bars, rawConfig) {
+    if (runtime.activeStage === 'v6' && root.CzscV6Module && typeof root.CzscV6Module.getChartOverlayData === 'function') {
+      return root.CzscV6Module.getChartOverlayData(bars);
+    }
     if (runtime.activeStage === 'v5' && root.CzscV5Module && typeof root.CzscV5Module.getChartOverlayData === 'function') {
       return root.CzscV5Module.getChartOverlayData(bars);
     }
@@ -595,6 +598,9 @@
   };
 
   function getActiveLabel() {
+    if (runtime.activeStage === 'v6' && root.CzscV6Module && typeof root.CzscV6Module.getActiveLabel === 'function') {
+      return root.CzscV6Module.getActiveLabel();
+    }
     if (runtime.activeStage === 'v5' && root.CzscV5Module && typeof root.CzscV5Module.getActiveLabel === 'function') {
       return root.CzscV5Module.getActiveLabel();
     }
@@ -766,7 +772,7 @@
   }
 
   function selectStage(stage) {
-    if (stage !== 'v1' && stage !== 'v2' && stage !== 'v3' && stage !== 'v4' && stage !== 'v5') return;
+    if (!['v1', 'v2', 'v3', 'v4', 'v5', 'v6'].includes(stage)) return;
     runtime.activeStage = stage;
     syncStageParamVisibility();
     updateSidebarVerBadge();
@@ -783,8 +789,9 @@
       <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v1' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v1')">V1 几何</button>
       <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v2' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v2')">V2 笔结束</button>
       <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v3' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v3')">V3 中枢买卖</button>
-      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v4' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v4')">V4 动力学背驰</button>
+      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v4' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v4')">V4 动力学</button>
       <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v5' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v5')">V5 多级别</button>
+      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v6' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v6')">V6 积木风控</button>
     `;
     syncStageParamVisibility();
   }
@@ -840,6 +847,10 @@
   }
 
   function renderPage() {
+    if (runtime.activeStage === 'v6' && root.CzscV6Module && typeof root.CzscV6Module.renderV6Page === 'function') {
+      root.CzscV6Module.renderV6Page();
+      return;
+    }
     if (runtime.activeStage === 'v5' && root.CzscV5Module && typeof root.CzscV5Module.renderV5Page === 'function') {
       root.CzscV5Module.renderV5Page();
       return;

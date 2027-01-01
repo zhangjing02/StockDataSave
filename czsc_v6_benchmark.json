@@ -1,0 +1,437 @@
+{
+  "version": 6,
+  "generated_at": "2027-01-01T15:15:12Z",
+  "scan_date": "2027-01-01",
+  "total_symbols": 76,
+  "baseline": {
+    "fwd5_up_rate": 48.5,
+    "fwd10_up_rate": 48.5,
+    "by_trend_5d": {
+      "bull": 49.4,
+      "sideways": 48.8,
+      "bear": 47.5
+    }
+  },
+  "methods": [
+    {
+      "id": "v6a_fx_stop",
+      "label": "V6a·分型止损",
+      "name": "V6a 多级别共振 + 分型止损 (V230414)",
+      "description": "多级别共振入场，记录入场前最近 2 个已确认底分型最低点，收盘跌破即触发缠论结构止损。",
+      "buy_count": 3659,
+      "sell_count": 3646,
+      "fwd5_up_rate": 49.8,
+      "fwd5_edge": 1.3,
+      "fwd10_up_rate": 51.1,
+      "fwd10_edge": 2.6,
+      "trades": 3646,
+      "win_rate": 41.9,
+      "profit_factor": 1.1,
+      "median_cagr": -0.7,
+      "median_mdd": -49.41,
+      "median_sharpe": 0.16,
+      "exit_counts": {
+        "信号离场": 2723,
+        "分型止损": 923,
+        "ATR止损": 0,
+        "保本止盈": 0,
+        "时间止损": 0
+      },
+      "regimes": {
+        "bull": {
+          "n": 1425,
+          "fwd5_up_rate": 49.4,
+          "fwd5_edge": 0.0
+        },
+        "sideways": {
+          "n": 780,
+          "fwd5_up_rate": 51.8,
+          "fwd5_edge": 3.0
+        },
+        "bear": {
+          "n": 1452,
+          "fwd5_up_rate": 49.2,
+          "fwd5_edge": 1.7
+        }
+      }
+    },
+    {
+      "id": "v6b_atr_stop",
+      "label": "V6b·ATR止损",
+      "name": "V6b 多级别共振 + ATR 止损 (V240717)",
+      "description": "累计有 ≥3 根 K 线最低价跌破（入场价 - 0.67×ATR20）时止损，过滤单日毛刺扫损。",
+      "buy_count": 3862,
+      "sell_count": 3850,
+      "fwd5_up_rate": 49.8,
+      "fwd5_edge": 1.3,
+      "fwd10_up_rate": 51.0,
+      "fwd10_edge": 2.5,
+      "trades": 3850,
+      "win_rate": 38.6,
+      "profit_factor": 1.17,
+      "median_cagr": -0.26,
+      "median_mdd": -47.46,
+      "median_sharpe": 0.12,
+      "exit_counts": {
+        "信号离场": 2254,
+        "分型止损": 0,
+        "ATR止损": 1596,
+        "保本止盈": 0,
+        "时间止损": 0
+      },
+      "regimes": {
+        "bull": {
+          "n": 1621,
+          "fwd5_up_rate": 49.7,
+          "fwd5_edge": 0.3
+        },
+        "sideways": {
+          "n": 826,
+          "fwd5_up_rate": 51.9,
+          "fwd5_edge": 3.1
+        },
+        "bear": {
+          "n": 1411,
+          "fwd5_up_rate": 48.6,
+          "fwd5_edge": 1.1
+        }
+      }
+    },
+    {
+      "id": "v6c_trailing_lock",
+      "label": "V6c·保本止盈",
+      "name": "V6c 多级别共振 + 保本回撤单 (V240428)",
+      "description": "持仓 ≥5 日且峰值浮盈超 6% 后，若回撤至峰值收益的 40% 以下立即锁定利润。",
+      "buy_count": 3216,
+      "sell_count": 3204,
+      "fwd5_up_rate": 49.2,
+      "fwd5_edge": 0.7,
+      "fwd10_up_rate": 50.4,
+      "fwd10_edge": 1.9,
+      "trades": 3204,
+      "win_rate": 49.4,
+      "profit_factor": 1.19,
+      "median_cagr": 2.59,
+      "median_mdd": -48.37,
+      "median_sharpe": 0.26,
+      "exit_counts": {
+        "信号离场": 2738,
+        "分型止损": 0,
+        "ATR止损": 0,
+        "保本止盈": 466,
+        "时间止损": 0
+      },
+      "regimes": {
+        "bull": {
+          "n": 1524,
+          "fwd5_up_rate": 49.3,
+          "fwd5_edge": -0.1
+        },
+        "sideways": {
+          "n": 673,
+          "fwd5_up_rate": 50.7,
+          "fwd5_edge": 1.9
+        },
+        "bear": {
+          "n": 1017,
+          "fwd5_up_rate": 47.9,
+          "fwd5_edge": 0.4
+        }
+      }
+    },
+    {
+      "id": "v6d_time_stop",
+      "label": "V6d·时间止损",
+      "name": "V6d 多级别共振 + 时间趋势止损 (V230414)",
+      "description": "开仓 10 个交易日后仍未脱离成本区（收益 <1%）则退出等待，提高资金周转率。",
+      "buy_count": 3432,
+      "sell_count": 3421,
+      "fwd5_up_rate": 49.7,
+      "fwd5_edge": 1.2,
+      "fwd10_up_rate": 50.2,
+      "fwd10_edge": 1.7,
+      "trades": 3421,
+      "win_rate": 43.5,
+      "profit_factor": 1.21,
+      "median_cagr": 0.1,
+      "median_mdd": -47.83,
+      "median_sharpe": 0.2,
+      "exit_counts": {
+        "信号离场": 2330,
+        "分型止损": 0,
+        "ATR止损": 0,
+        "保本止盈": 0,
+        "时间止损": 1091
+      },
+      "regimes": {
+        "bull": {
+          "n": 1514,
+          "fwd5_up_rate": 49.4,
+          "fwd5_edge": 0.0
+        },
+        "sideways": {
+          "n": 751,
+          "fwd5_up_rate": 51.1,
+          "fwd5_edge": 2.3
+        },
+        "bear": {
+          "n": 1163,
+          "fwd5_up_rate": 49.1,
+          "fwd5_edge": 1.6
+        }
+      }
+    },
+    {
+      "id": "v6e_full_czsc",
+      "label": "V6e·缠论完全体",
+      "name": "V6e 缠论完全体（多源共振 + 一票否决 + 三重风控）",
+      "description": "融合 V5 共振/周顺/跨三 + V3a 一买 + V4d DIF背驰，叠加 V2e/V5c 卖出否决与分型/ATR/保本三重风控。",
+      "buy_count": 5207,
+      "sell_count": 5188,
+      "fwd5_up_rate": 50.3,
+      "fwd5_edge": 1.8,
+      "fwd10_up_rate": 50.9,
+      "fwd10_edge": 2.4,
+      "trades": 5188,
+      "win_rate": 41.0,
+      "profit_factor": 1.09,
+      "median_cagr": -0.79,
+      "median_mdd": -47.56,
+      "median_sharpe": 0.13,
+      "exit_counts": {
+        "信号离场": 2626,
+        "分型止损": 1048,
+        "ATR止损": 1062,
+        "保本止盈": 452,
+        "时间止损": 0
+      },
+      "regimes": {
+        "bull": {
+          "n": 1874,
+          "fwd5_up_rate": 49.7,
+          "fwd5_edge": 0.3
+        },
+        "sideways": {
+          "n": 1009,
+          "fwd5_up_rate": 51.0,
+          "fwd5_edge": 2.2
+        },
+        "bear": {
+          "n": 2311,
+          "fwd5_up_rate": 50.5,
+          "fwd5_edge": 3.0
+        }
+      }
+    }
+  ],
+  "hall_of_fame": [
+    {
+      "stage": "V1",
+      "id": "v1_new_6k",
+      "label": "V1b·新笔6K",
+      "fwd5_edge": 0.4,
+      "fwd10_edge": -0.3,
+      "trades": 4084,
+      "win_rate": 56.0,
+      "profit_factor": 1.07,
+      "median_cagr": -2.91,
+      "median_mdd": -57.37,
+      "median_sharpe": 0.13
+    },
+    {
+      "stage": "V1",
+      "id": "v1_raw_no_inc",
+      "label": "V1d·无包含",
+      "fwd5_edge": 1.5,
+      "fwd10_edge": 0.8,
+      "trades": 3219,
+      "win_rate": 54.9,
+      "profit_factor": 1.14,
+      "median_cagr": 0.04,
+      "median_mdd": -54.8,
+      "median_sharpe": 0.21
+    },
+    {
+      "stage": "V2",
+      "id": "v2c_biaoli",
+      "label": "V2c·表里关系",
+      "fwd5_edge": 0.6,
+      "fwd10_edge": 0.6,
+      "trades": 1788,
+      "win_rate": 40.4,
+      "profit_factor": 1.23,
+      "median_cagr": 3.32,
+      "median_mdd": -55.94,
+      "median_sharpe": 0.27
+    },
+    {
+      "stage": "V2",
+      "id": "v2d_mini_zs",
+      "label": "V2d·小中枢波峰",
+      "fwd5_edge": 0.9,
+      "fwd10_edge": -1.9,
+      "trades": 1016,
+      "win_rate": 55.8,
+      "profit_factor": 1.56,
+      "median_cagr": 3.34,
+      "median_mdd": -53.08,
+      "median_sharpe": 0.28
+    },
+    {
+      "stage": "V2",
+      "id": "v2e_fast_break",
+      "label": "V2e·快速突破",
+      "fwd5_edge": 1.2,
+      "fwd10_edge": 6.2,
+      "trades": 275,
+      "win_rate": 44.7,
+      "profit_factor": 2.36,
+      "median_cagr": 2.09,
+      "median_mdd": -53.28,
+      "median_sharpe": 0.26
+    },
+    {
+      "stage": "V3",
+      "id": "v3a_bs1",
+      "label": "V3a·中枢一买卖",
+      "fwd5_edge": -0.2,
+      "fwd10_edge": 0.4,
+      "trades": 196,
+      "win_rate": 73.5,
+      "profit_factor": 4.7,
+      "median_cagr": 4.42,
+      "median_mdd": -48.31,
+      "median_sharpe": 0.32
+    },
+    {
+      "stage": "V3",
+      "id": "v3c_bs3",
+      "label": "V3c·中枢三买卖",
+      "fwd5_edge": 1.4,
+      "fwd10_edge": 2.1,
+      "trades": 178,
+      "win_rate": 35.4,
+      "profit_factor": 2.34,
+      "median_cagr": 3.4,
+      "median_mdd": -60.58,
+      "median_sharpe": 0.31
+    },
+    {
+      "stage": "V4",
+      "id": "v4d_macd_dif_bc",
+      "label": "V4d·中枢DIF背驰",
+      "fwd5_edge": 0.4,
+      "fwd10_edge": -1.3,
+      "trades": 269,
+      "win_rate": 71.4,
+      "profit_factor": 3.47,
+      "median_cagr": 2.96,
+      "median_mdd": -53.66,
+      "median_sharpe": 0.31
+    },
+    {
+      "stage": "V5",
+      "id": "v5a_zs_resonance",
+      "label": "V5a·大小中枢共振",
+      "fwd5_edge": 1.9,
+      "fwd10_edge": 3.3,
+      "trades": 124,
+      "win_rate": 45.2,
+      "profit_factor": 2.78,
+      "median_cagr": 4.05,
+      "median_mdd": -47.85,
+      "median_sharpe": 0.29
+    },
+    {
+      "stage": "V5",
+      "id": "v5c_wk_zs_break",
+      "label": "V5c·跨级别三买卖",
+      "fwd5_edge": 2.4,
+      "fwd10_edge": 3.8,
+      "trades": 495,
+      "win_rate": 68.3,
+      "profit_factor": 1.81,
+      "median_cagr": 1.04,
+      "median_mdd": -44.72,
+      "median_sharpe": 0.16
+    },
+    {
+      "stage": "V5",
+      "id": "v5d_wk_d_pause",
+      "label": "V5d·区间套周日停顿",
+      "fwd5_edge": 2.3,
+      "fwd10_edge": 1.1,
+      "trades": 594,
+      "win_rate": 44.6,
+      "profit_factor": 1.6,
+      "median_cagr": 2.09,
+      "median_mdd": -52.19,
+      "median_sharpe": 0.24
+    },
+    {
+      "stage": "V6",
+      "id": "v6a_fx_stop",
+      "label": "V6a·分型止损",
+      "fwd5_edge": 1.3,
+      "fwd10_edge": 2.6,
+      "trades": 3646,
+      "win_rate": 41.9,
+      "profit_factor": 1.1,
+      "median_cagr": -0.7,
+      "median_mdd": -49.41,
+      "median_sharpe": 0.16
+    },
+    {
+      "stage": "V6",
+      "id": "v6b_atr_stop",
+      "label": "V6b·ATR止损",
+      "fwd5_edge": 1.3,
+      "fwd10_edge": 2.5,
+      "trades": 3850,
+      "win_rate": 38.6,
+      "profit_factor": 1.17,
+      "median_cagr": -0.26,
+      "median_mdd": -47.46,
+      "median_sharpe": 0.12
+    },
+    {
+      "stage": "V6",
+      "id": "v6c_trailing_lock",
+      "label": "V6c·保本止盈",
+      "fwd5_edge": 0.7,
+      "fwd10_edge": 1.9,
+      "trades": 3204,
+      "win_rate": 49.4,
+      "profit_factor": 1.19,
+      "median_cagr": 2.59,
+      "median_mdd": -48.37,
+      "median_sharpe": 0.26
+    },
+    {
+      "stage": "V6",
+      "id": "v6d_time_stop",
+      "label": "V6d·时间止损",
+      "fwd5_edge": 1.2,
+      "fwd10_edge": 1.7,
+      "trades": 3421,
+      "win_rate": 43.5,
+      "profit_factor": 1.21,
+      "median_cagr": 0.1,
+      "median_mdd": -47.83,
+      "median_sharpe": 0.2
+    },
+    {
+      "stage": "V6",
+      "id": "v6e_full_czsc",
+      "label": "V6e·缠论完全体",
+      "fwd5_edge": 1.8,
+      "fwd10_edge": 2.4,
+      "trades": 5188,
+      "win_rate": 41.0,
+      "profit_factor": 1.09,
+      "median_cagr": -0.79,
+      "median_mdd": -47.56,
+      "median_sharpe": 0.13
+    }
+  ]
+}
