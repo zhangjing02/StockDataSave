@@ -74,7 +74,7 @@
             <!-- Permanent Strategy Panel (Optional quick toggle) -->
             <div id="strategyPanel" class="strategy-panel">
               <div class="strategy-list-item">
-                <span class="sl-name" onclick="switchMainTab('strategy')"><i class="fas fa-microchip"></i> 缠论指标</span>
+                <span class="sl-name" onclick="switchMainTab('strategy')"><i class="fas fa-microchip"></i> 缠论指标 <span id="chanlunVerBadge" class="czsc-ver-tag">V1b·新笔6K</span></span>
                 <label class="sl-switch">
                   <input type="checkbox" id="toggleChanlunBtn" checked onchange="toggleChanlunIndicators(this.checked)">
                   <span class="sl-slider"></span>
@@ -311,11 +311,12 @@ results = on_calculate(df)
           <div id="tabStrategy" class="chart-tab-content strategy-page" style="display:none;">
             <div class="so-header">
               <h2>
-                <button class="btn btn-sm btn-outline" style="margin-right: 15px;" onclick="switchMainTab('chart')">
+                <button type="button" class="btn btn-sm btn-outline" style="margin-right: 12px;" onclick="switchMainTab('chart')">
                   <i class="fas fa-arrow-left"></i> 返回图表
                 </button>
-                <i class="fas fa-microchip"></i> 缠论策略配置与回测
+                <i class="fas fa-microchip"></i> 缠论 V1 研究与多版本回测
               </h2>
+              <div id="czscVersionBar" class="czsc-version-bar"></div>
             </div>
             <div class="so-content">
 
@@ -330,14 +331,23 @@ results = on_calculate(df)
                     </select>
                 </div>
                 <div class="sp-item">
-                    <label>笔类型</label>
+                    <label>笔类型 (最小无包含K)</label>
                     <select id="s-bi-type">
-                        <option value="old">简单笔</option>
-                        <option value="new" selected>标准笔</option>
+                        <option value="old">经典老笔 (7K)</option>
+                        <option value="new" selected>标准新笔 (6K)</option>
+                        <option value="loose">灵敏笔 (5K)</option>
                     </select>
                 </div>
                 <div class="sp-item">
-                    <label>中枢跨度</label>
+                    <label>分型强弱过滤</label>
+                    <select id="s-fx-power">
+                        <option value="all" selected>全部 (弱/中/强)</option>
+                        <option value="medium_or_strong">中+强分型</option>
+                        <option value="strong_only">仅强分型</option>
+                    </select>
+                </div>
+                <div class="sp-item">
+                    <label>中枢跨度 (V3启用)</label>
                     <input type="number" id="s-zn-span" value="5" min="3">
                 </div>
                 <div class="sp-item checkbox-item">
@@ -415,6 +425,7 @@ results = on_calculate(df)
   <script src="sector_comparison.js"></script>
   <script src="lower_shadow_strategy.js"></script>
   <script src="strategy_eval.js"></script>
+  <script src="czsc_v1_engine.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

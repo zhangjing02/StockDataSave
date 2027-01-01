@@ -97,8 +97,10 @@ def make_raw_bar(symbol, interval, idx, dt, o, c, h, l, v):
 
 
 def normalize_direction(direction_obj):
-    text = str(getattr(direction_obj, "value", direction_obj)).lower()
-    return "up" if text in {"up", "1", "g", "long"} else "down"
+    text = str(getattr(direction_obj, "value", direction_obj)).strip().lower()
+    if text in {"up", "direction.up", "1", "g", "long", "向上"} or "向上" in text:
+        return "up"
+    return "down"
 
 
 def to_dt_str(value):

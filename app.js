@@ -138,6 +138,9 @@ function bootstrap() {
   if (window.SectorComparisonModule && typeof window.SectorComparisonModule.initSectorMap === 'function') {
     window.SectorComparisonModule.initSectorMap();
   }
+  if (window.CzscV1Module && typeof window.CzscV1Module.initBenchmark === 'function') {
+    window.CzscV1Module.initBenchmark();
+  }
   loadMarketInfo().then(() => {
       loadChartData(state.symbol, state.tf);
   });
@@ -399,6 +402,9 @@ function onSelectSymbol(sym) {
   if (window.StrategyEvalModule && typeof window.StrategyEvalModule.setActiveSymbol === 'function') {
     window.StrategyEvalModule.setActiveSymbol(sym);
   }
+  if (window.CzscV1Module && typeof window.CzscV1Module.setActiveSymbol === 'function') {
+    window.CzscV1Module.setActiveSymbol(sym);
+  }
   
   loadChartData(state.symbol, state.tf);
 }
@@ -435,6 +441,14 @@ function switchMainTab(tabId) {
         window.StrategyEvalModule.ensureSymbolSynced(state.symbol);
       } else {
         window.StrategyEvalModule.renderPage();
+      }
+    }
+  } else if (tabId === 'strategy') {
+    if (window.CzscV1Module) {
+      if (typeof window.CzscV1Module.ensureSymbolSynced === 'function') {
+        window.CzscV1Module.ensureSymbolSynced(state.symbol);
+      } else {
+        window.CzscV1Module.renderPage();
       }
     }
   } else if (tabId === 'news') {
@@ -743,6 +757,10 @@ async function loadChartData(symbol, tf) {
     }
     if (window.SectorComparisonModule) {
       await window.SectorComparisonModule.onSymbolDataLoaded(chart, symbol, fetchTf, data);
+      if (mySeq !== chartLoadSeq) return;
+    }
+    if (window.CzscV1Module) {
+      await window.CzscV1Module.onSymbolDataLoaded(symbol, fetchTf, data);
       if (mySeq !== chartLoadSeq) return;
     }
 
@@ -1171,6 +1189,36 @@ async function loadSignals(symbol, tf) {
 
   const cb = document.getElementById('toggleChanlunBtn');
   if (cb && !cb.checked) return;
+
+  // Stage 0: Prefer real in-browser CZSC V1 geometric engine (zero future leakage, Up+Down bis, B+S markers)
+  if (window.CzscV1Module && Array.isArray(currentPriceData) && currentPriceData.length >= 10 && tf !== '1m' && tf !== '5d') {
+    const ov = window.CzscV1Module.getChartOverlayData(currentPriceData);
+    if (ov.biPoints && ov.biPoints.length > 1) {
+      const biSer = chart.addLineSeries({
+        color: '#60a5fa',
+        lineWidth: 2,
+        lastValueVisible: false,
+        priceLineVisible: false,
+        lineStyle: 0,
+      });
+      biSer.setData(uniqueByTime(ov.biPoints));
+      signalSeriesList.push(biSer);
+    }
+    if (ov.ubiPoints && ov.ubiPoints.length === 2) {
+      const ubiSer = chart.addLineSeries({
+        color: '#fca311',
+        lineWidth: 1,
+        lastValueVisible: false,
+        priceLineVisible: false,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+      });
+      ubiSer.setData(uniqueByTime(ov.ubiPoints));
+      signalSeriesList.push(ubiSer);
+    }
+    chanlunMarkers = (ov.markers || []).slice();
+    syncChartMarkers();
+    return;
+  }
 
   // 2. Hybrid Load Logic
   let loaded = false;
@@ -1738,6 +1786,10 @@ function fmtTs(ts) {
 }
 
 async function runBacktest() {
+  if (window.CzscV1Module && typeof window.CzscV1Module.runFromForm === 'function') {
+    window.CzscV1Module.runFromForm();
+    return;
+  }
   const btn = document.getElementById('backtestRunBtn') || document.querySelector('.backtest-btn');
   if (btn) { btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> 回测中...'; btn.disabled = true; }
 
@@ -1968,6 +2020,7 @@ function renderEquityCurve(equityData, initialCapital) {
     console.error('Equity chart error:', e);
   }
 }
+window.renderEquityCurve = renderEquityCurve;
 
 // ── Overlay Controls ──
 function syncChartMarkers() {

@@ -1,0 +1,471 @@
+{
+  "version": 1,
+  "generated_at": "2027-01-01T14:29:30Z",
+  "scan_date": "2027-01-01",
+  "total_symbols": 76,
+  "baseline": {
+    "fwd5_up_rate": 48.5,
+    "fwd5_avg_ret": 0.34,
+    "fwd10_up_rate": 48.5,
+    "fwd10_avg_ret": 0.67,
+    "by_trend_5d": {
+      "bull": 49.4,
+      "sideways": 48.8,
+      "bear": 47.5
+    }
+  },
+  "versions": [
+    {
+      "id": "v1_old_7k",
+      "label": "V1a·老笔7K",
+      "name": "V1a 经典老笔 (7K)",
+      "description": "开启K线包含处理，笔最小长度7根无包含K线（经典老笔，抗噪更强但确认更慢）。",
+      "config": {
+        "enable_include": true,
+        "min_bi_len": 7,
+        "fx_strength": "all"
+      },
+      "buy_count": 6536,
+      "sell_count": 6397,
+      "avg_lag_bars": 1.25,
+      "bi_break_rate": 55.4,
+      "fwd5_up_rate": 49.1,
+      "fwd5_edge": 0.6,
+      "fwd5_avg_ret": 0.13,
+      "fwd10_up_rate": 47.8,
+      "fwd10_edge": -0.7,
+      "fwd10_avg_ret": 0.07,
+      "trades": 2856,
+      "win_rate": 56.8,
+      "avg_trade_ret": 0.48,
+      "profit_factor": 1.09,
+      "median_cagr": -1.83,
+      "median_mdd": -54.76,
+      "median_sharpe": 0.16,
+      "by_trend": {
+        "bull": {
+          "n": 1847,
+          "up_rate_5d": 48.6,
+          "edge_5d": -0.8,
+          "avg_ret_5d": 0.3
+        },
+        "sideways": {
+          "n": 1131,
+          "up_rate_5d": 47.0,
+          "edge_5d": -1.8,
+          "avg_ret_5d": -0.43
+        },
+        "bear": {
+          "n": 3549,
+          "up_rate_5d": 49.9,
+          "edge_5d": 2.4,
+          "avg_ret_5d": 0.21
+        }
+      },
+      "highlights": {
+        "AAPL": {
+          "bis": 78,
+          "buys": 76,
+          "sells": 103,
+          "cagr": 4.33,
+          "mdd": -27.85,
+          "sharpe": 0.32,
+          "win_rate": 61.5
+        },
+        "MSFT": {
+          "bis": 75,
+          "buys": 80,
+          "sells": 104,
+          "cagr": 2.16,
+          "mdd": -24.11,
+          "sharpe": 0.21,
+          "win_rate": 45.9
+        },
+        "NVDA": {
+          "bis": 84,
+          "buys": 75,
+          "sells": 101,
+          "cagr": 15.25,
+          "mdd": -46.29,
+          "sharpe": 0.56,
+          "win_rate": 65.9
+        },
+        "GOOG": {
+          "bis": 83,
+          "buys": 92,
+          "sells": 81,
+          "cagr": 13.53,
+          "mdd": -31.45,
+          "sharpe": 0.63,
+          "win_rate": 68.3
+        },
+        "600570.SS": {
+          "bis": 67,
+          "buys": 95,
+          "sells": 63,
+          "cagr": -13.27,
+          "mdd": -65.64,
+          "sharpe": -0.29,
+          "win_rate": 55.9
+        },
+        "600111.SS": {
+          "bis": 73,
+          "buys": 85,
+          "sells": 52,
+          "cagr": 14.66,
+          "mdd": -34.72,
+          "sharpe": 0.59,
+          "win_rate": 58.3
+        },
+        "BTC-USD": {
+          "bis": 92,
+          "buys": 96,
+          "sells": 107,
+          "cagr": 2.46,
+          "mdd": -69.36,
+          "sharpe": 0.21,
+          "win_rate": 66.7
+        }
+      }
+    },
+    {
+      "id": "v1_new_6k",
+      "label": "V1b·新笔6K",
+      "name": "V1b 标准新笔 (6K)",
+      "description": "开启K线包含处理，笔最小长度6根无包含K线（CZSC默认标准新笔）。",
+      "config": {
+        "enable_include": true,
+        "min_bi_len": 6,
+        "fx_strength": "all"
+      },
+      "buy_count": 7930,
+      "sell_count": 7755,
+      "avg_lag_bars": 1.24,
+      "bi_break_rate": 47.5,
+      "fwd5_up_rate": 48.9,
+      "fwd5_edge": 0.4,
+      "fwd5_avg_ret": 0.25,
+      "fwd10_up_rate": 48.2,
+      "fwd10_edge": -0.3,
+      "fwd10_avg_ret": 0.29,
+      "trades": 4084,
+      "win_rate": 56.0,
+      "avg_trade_ret": 0.36,
+      "profit_factor": 1.07,
+      "median_cagr": -2.91,
+      "median_mdd": -57.37,
+      "median_sharpe": 0.13,
+      "by_trend": {
+        "bull": {
+          "n": 2471,
+          "up_rate_5d": 48.3,
+          "edge_5d": -1.1,
+          "avg_ret_5d": 0.31
+        },
+        "sideways": {
+          "n": 1306,
+          "up_rate_5d": 46.4,
+          "edge_5d": -2.4,
+          "avg_ret_5d": -0.25
+        },
+        "bear": {
+          "n": 4132,
+          "up_rate_5d": 50.0,
+          "edge_5d": 2.5,
+          "avg_ret_5d": 0.38
+        }
+      },
+      "highlights": {
+        "AAPL": {
+          "bis": 108,
+          "buys": 97,
+          "sells": 115,
+          "cagr": 3.17,
+          "mdd": -23.9,
+          "sharpe": 0.26,
+          "win_rate": 53.7
+        },
+        "MSFT": {
+          "bis": 95,
+          "buys": 93,
+          "sells": 116,
+          "cagr": 0.85,
+          "mdd": -29.24,
+          "sharpe": 0.14,
+          "win_rate": 51.1
+        },
+        "NVDA": {
+          "bis": 115,
+          "buys": 87,
+          "sells": 113,
+          "cagr": 16.41,
+          "mdd": -46.29,
+          "sharpe": 0.58,
+          "win_rate": 64.9
+        },
+        "GOOG": {
+          "bis": 116,
+          "buys": 110,
+          "sells": 109,
+          "cagr": 6.45,
+          "mdd": -46.31,
+          "sharpe": 0.38,
+          "win_rate": 67.2
+        },
+        "600570.SS": {
+          "bis": 101,
+          "buys": 117,
+          "sells": 76,
+          "cagr": -13.22,
+          "mdd": -71.56,
+          "sharpe": -0.25,
+          "win_rate": 58.8
+        },
+        "600111.SS": {
+          "bis": 103,
+          "buys": 106,
+          "sells": 83,
+          "cagr": 1.37,
+          "mdd": -52.65,
+          "sharpe": 0.2,
+          "win_rate": 58.8
+        },
+        "BTC-USD": {
+          "bis": 134,
+          "buys": 124,
+          "sells": 133,
+          "cagr": -3.67,
+          "mdd": -67.15,
+          "sharpe": 0.08,
+          "win_rate": 54.5
+        }
+      }
+    },
+    {
+      "id": "v1_strong_fx",
+      "label": "V1c·强分型",
+      "name": "V1c 强分型新笔 (6K)",
+      "description": "标准新笔6K基础上仅保留“中/强”分型确认信号（底分型k3收盘高于k2高点）。",
+      "config": {
+        "enable_include": true,
+        "min_bi_len": 6,
+        "fx_strength": "medium_or_strong"
+      },
+      "buy_count": 4876,
+      "sell_count": 4787,
+      "avg_lag_bars": 1.23,
+      "bi_break_rate": 39.9,
+      "fwd5_up_rate": 48.0,
+      "fwd5_edge": -0.5,
+      "fwd5_avg_ret": 0.08,
+      "fwd10_up_rate": 48.4,
+      "fwd10_edge": -0.1,
+      "fwd10_avg_ret": 0.41,
+      "trades": 2735,
+      "win_rate": 51.8,
+      "avg_trade_ret": 0.15,
+      "profit_factor": 0.99,
+      "median_cagr": -3.81,
+      "median_mdd": -55.5,
+      "median_sharpe": 0.12,
+      "by_trend": {
+        "bull": {
+          "n": 1686,
+          "up_rate_5d": 47.5,
+          "edge_5d": -1.9,
+          "avg_ret_5d": 0.25
+        },
+        "sideways": {
+          "n": 756,
+          "up_rate_5d": 43.4,
+          "edge_5d": -5.4,
+          "avg_ret_5d": -0.74
+        },
+        "bear": {
+          "n": 2425,
+          "up_rate_5d": 49.9,
+          "edge_5d": 2.4,
+          "avg_ret_5d": 0.22
+        }
+      },
+      "highlights": {
+        "AAPL": {
+          "bis": 108,
+          "buys": 68,
+          "sells": 72,
+          "cagr": 2.26,
+          "mdd": -29.51,
+          "sharpe": 0.21,
+          "win_rate": 59.0
+        },
+        "MSFT": {
+          "bis": 95,
+          "buys": 55,
+          "sells": 62,
+          "cagr": 0.64,
+          "mdd": -29.72,
+          "sharpe": 0.14,
+          "win_rate": 47.2
+        },
+        "NVDA": {
+          "bis": 115,
+          "buys": 56,
+          "sells": 66,
+          "cagr": 7.13,
+          "mdd": -48.55,
+          "sharpe": 0.37,
+          "win_rate": 58.8
+        },
+        "GOOG": {
+          "bis": 116,
+          "buys": 75,
+          "sells": 58,
+          "cagr": 7.67,
+          "mdd": -47.74,
+          "sharpe": 0.42,
+          "win_rate": 61.1
+        },
+        "600570.SS": {
+          "bis": 101,
+          "buys": 73,
+          "sells": 46,
+          "cagr": -5.64,
+          "mdd": -65.16,
+          "sharpe": 0.01,
+          "win_rate": 57.1
+        },
+        "600111.SS": {
+          "bis": 103,
+          "buys": 60,
+          "sells": 48,
+          "cagr": 6.18,
+          "mdd": -45.54,
+          "sharpe": 0.35,
+          "win_rate": 54.5
+        },
+        "BTC-USD": {
+          "bis": 134,
+          "buys": 65,
+          "sells": 72,
+          "cagr": -13.14,
+          "mdd": -72.1,
+          "sharpe": -0.17,
+          "win_rate": 45.7
+        }
+      }
+    },
+    {
+      "id": "v1_raw_no_inc",
+      "label": "V1d·无包含",
+      "name": "V1d 无包含对照 (6K)",
+      "description": "关闭包含关系处理的消融对照组，检验“去包含”是否真能降低笔破坏与假信号。",
+      "config": {
+        "enable_include": false,
+        "min_bi_len": 6,
+        "fx_strength": "all"
+      },
+      "buy_count": 5369,
+      "sell_count": 5302,
+      "avg_lag_bars": 1.01,
+      "bi_break_rate": 50.2,
+      "fwd5_up_rate": 50.0,
+      "fwd5_edge": 1.5,
+      "fwd5_avg_ret": 0.28,
+      "fwd10_up_rate": 49.3,
+      "fwd10_edge": 0.8,
+      "fwd10_avg_ret": 0.52,
+      "trades": 3219,
+      "win_rate": 54.9,
+      "avg_trade_ret": 0.59,
+      "profit_factor": 1.14,
+      "median_cagr": 0.04,
+      "median_mdd": -54.8,
+      "median_sharpe": 0.21,
+      "by_trend": {
+        "bull": {
+          "n": 1650,
+          "up_rate_5d": 49.0,
+          "edge_5d": -0.4,
+          "avg_ret_5d": 0.1
+        },
+        "sideways": {
+          "n": 832,
+          "up_rate_5d": 48.7,
+          "edge_5d": -0.1,
+          "avg_ret_5d": 0.1
+        },
+        "bear": {
+          "n": 2867,
+          "up_rate_5d": 51.0,
+          "edge_5d": 3.5,
+          "avg_ret_5d": 0.43
+        }
+      },
+      "highlights": {
+        "AAPL": {
+          "bis": 86,
+          "buys": 67,
+          "sells": 77,
+          "cagr": 2.06,
+          "mdd": -29.68,
+          "sharpe": 0.2,
+          "win_rate": 60.5
+        },
+        "MSFT": {
+          "bis": 81,
+          "buys": 64,
+          "sells": 76,
+          "cagr": 0.43,
+          "mdd": -24.25,
+          "sharpe": 0.12,
+          "win_rate": 55.0
+        },
+        "NVDA": {
+          "bis": 80,
+          "buys": 53,
+          "sells": 75,
+          "cagr": 1.02,
+          "mdd": -46.29,
+          "sharpe": 0.22,
+          "win_rate": 56.4
+        },
+        "GOOG": {
+          "bis": 94,
+          "buys": 69,
+          "sells": 79,
+          "cagr": 8.16,
+          "mdd": -29.23,
+          "sharpe": 0.46,
+          "win_rate": 66.0
+        },
+        "600570.SS": {
+          "bis": 59,
+          "buys": 58,
+          "sells": 40,
+          "cagr": -9.56,
+          "mdd": -60.19,
+          "sharpe": -0.19,
+          "win_rate": 50.0
+        },
+        "600111.SS": {
+          "bis": 88,
+          "buys": 73,
+          "sells": 59,
+          "cagr": 7.09,
+          "mdd": -42.57,
+          "sharpe": 0.38,
+          "win_rate": 63.6
+        },
+        "BTC-USD": {
+          "bis": 93,
+          "buys": 65,
+          "sells": 74,
+          "cagr": -7.26,
+          "mdd": -53.65,
+          "sharpe": -0.02,
+          "win_rate": 56.5
+        }
+      }
+    }
+  ]
+}
