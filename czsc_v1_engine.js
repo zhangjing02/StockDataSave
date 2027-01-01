@@ -535,6 +535,9 @@
   }
 
   function getChartOverlayData(bars, rawConfig) {
+    if (runtime.activeStage === 'v5' && root.CzscV5Module && typeof root.CzscV5Module.getChartOverlayData === 'function') {
+      return root.CzscV5Module.getChartOverlayData(bars);
+    }
     if (runtime.activeStage === 'v4' && root.CzscV4Module && typeof root.CzscV4Module.getChartOverlayData === 'function') {
       return root.CzscV4Module.getChartOverlayData(bars);
     }
@@ -592,6 +595,9 @@
   };
 
   function getActiveLabel() {
+    if (runtime.activeStage === 'v5' && root.CzscV5Module && typeof root.CzscV5Module.getActiveLabel === 'function') {
+      return root.CzscV5Module.getActiveLabel();
+    }
     if (runtime.activeStage === 'v4' && root.CzscV4Module && typeof root.CzscV4Module.getActiveLabel === 'function') {
       return root.CzscV4Module.getActiveLabel();
     }
@@ -760,7 +766,7 @@
   }
 
   function selectStage(stage) {
-    if (stage !== 'v1' && stage !== 'v2' && stage !== 'v3' && stage !== 'v4') return;
+    if (stage !== 'v1' && stage !== 'v2' && stage !== 'v3' && stage !== 'v4' && stage !== 'v5') return;
     runtime.activeStage = stage;
     syncStageParamVisibility();
     updateSidebarVerBadge();
@@ -778,6 +784,7 @@
       <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v2' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v2')">V2 笔结束</button>
       <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v3' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v3')">V3 中枢买卖</button>
       <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v4' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v4')">V4 动力学背驰</button>
+      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v5' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v5')">V5 多级别</button>
     `;
     syncStageParamVisibility();
   }
@@ -833,6 +840,10 @@
   }
 
   function renderPage() {
+    if (runtime.activeStage === 'v5' && root.CzscV5Module && typeof root.CzscV5Module.renderV5Page === 'function') {
+      root.CzscV5Module.renderV5Page();
+      return;
+    }
     if (runtime.activeStage === 'v4' && root.CzscV4Module && typeof root.CzscV4Module.renderV4Page === 'function') {
       root.CzscV4Module.renderV4Page();
       return;

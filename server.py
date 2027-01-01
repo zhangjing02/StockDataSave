@@ -11,6 +11,7 @@ import run_czsc_v1_benchmark as v1
 import run_czsc_v2_benchmark as v2
 import run_czsc_v3_benchmark as v3
 import run_czsc_v4_benchmark as v4
+import run_czsc_v5_benchmark as v5
 
 app = FastAPI(title="Chanlun Quant Server")
 
@@ -35,6 +36,38 @@ async def calculate_signals(symbol: str, tf: str, config: dict | None = None):
 
         cfg = config or {}
         stage = cfg.get("stage", "v1")
+        if stage == "v5":
+            method_id = cfg.get("v5_method", "v5b_wk_trend_d_bs")
+            res = v5.analyze_czsc_v5(bars, method_id=method_id)
+            meta = v5.V5_PRESET_MAP[method_id]
+            markers = []
+            for s in res["signals"]:
+                is_buy = s["direction"] == "buy"
+                markers.append({
+                    "time": s["confirm_date"],
+                    "peak_time": s["peak_date"],
+                    "position": "belowBar" if is_buy else "aboveBar",
+                    "color": "#00FFD1" if is_buy else "#FF5E5E",
+                    "shape": "arrowUp" if is_buy else "arrowDown",
+                    "text": f"{'B' if is_buy else 'S'}·{meta['short_tag']}",
+                    "type": "BuyV5_Confirmed" if is_buy else "SellV5_Confirmed",
+                    "sub_tag": s["sub_tag"],
+                    "lag_bars": s["lag_bars"],
+                    "bi_broken_later": s["bi_broken_later"],
+                    "size": 1,
+                })
+            return {
+                "symbol": symbol,
+                "interval": tf,
+                "stage": "v5",
+                "v5_method": method_id,
+                "last_update": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "bi": res["bis"],
+                "ubi": res["ubi"],
+                "wk_zs": res["wk_zss"],
+                "markers": markers,
+            }
+
         if stage == "v4":
             method_id = cfg.get("v4_method", "v4b_vol_bs2")
             res = v4.analyze_czsc_v4(bars, method_id=method_id)
@@ -171,6 +204,7 @@ async def run_strategy(request: Request):
         "v2_method": payload.get("v2_method", "v2a_pause"),
         "v3_method": payload.get("v3_method", "v3e_three_bi"),
         "v4_method": payload.get("v4_method", "v4b_vol_bs2"),
+        "v5_method": payload.get("v5_method", "v5b_wk_trend_d_bs"),
         "enable_include": payload.get("enable_include", True),
         "min_bi_len": payload.get("min_bi_len", 6),
         "fx_strength": payload.get("fx_strength", "all"),
