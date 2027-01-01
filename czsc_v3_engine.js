@@ -1093,6 +1093,7 @@
 
   const api = {
     V3_PRESETS,
+    zsIsValid,
     getZsSeq,
     analyzeCzscV3,
     getChartOverlayData,

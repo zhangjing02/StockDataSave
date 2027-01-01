@@ -535,6 +535,9 @@
   }
 
   function getChartOverlayData(bars, rawConfig) {
+    if (runtime.activeStage === 'v4' && root.CzscV4Module && typeof root.CzscV4Module.getChartOverlayData === 'function') {
+      return root.CzscV4Module.getChartOverlayData(bars);
+    }
     if (runtime.activeStage === 'v3' && root.CzscV3Module && typeof root.CzscV3Module.getChartOverlayData === 'function') {
       return root.CzscV3Module.getChartOverlayData(bars);
     }
@@ -589,6 +592,9 @@
   };
 
   function getActiveLabel() {
+    if (runtime.activeStage === 'v4' && root.CzscV4Module && typeof root.CzscV4Module.getActiveLabel === 'function') {
+      return root.CzscV4Module.getActiveLabel();
+    }
     if (runtime.activeStage === 'v3' && root.CzscV3Module && typeof root.CzscV3Module.getActiveLabel === 'function') {
       return root.CzscV3Module.getActiveLabel();
     }
@@ -754,7 +760,7 @@
   }
 
   function selectStage(stage) {
-    if (stage !== 'v1' && stage !== 'v2' && stage !== 'v3') return;
+    if (stage !== 'v1' && stage !== 'v2' && stage !== 'v3' && stage !== 'v4') return;
     runtime.activeStage = stage;
     syncStageParamVisibility();
     updateSidebarVerBadge();
@@ -768,9 +774,10 @@
     const el = document.getElementById('czscStageTabs');
     if (!el) return;
     el.innerHTML = `
-      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v1' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v1')">V1 几何底座</button>
-      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v2' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v2')">V2 笔结束五流派</button>
-      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v3' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v3')">V3 中枢与买卖点</button>
+      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v1' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v1')">V1 几何</button>
+      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v2' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v2')">V2 笔结束</button>
+      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v3' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v3')">V3 中枢买卖</button>
+      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v4' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v4')">V4 动力学背驰</button>
     `;
     syncStageParamVisibility();
   }
@@ -826,6 +833,10 @@
   }
 
   function renderPage() {
+    if (runtime.activeStage === 'v4' && root.CzscV4Module && typeof root.CzscV4Module.renderV4Page === 'function') {
+      root.CzscV4Module.renderV4Page();
+      return;
+    }
     if (runtime.activeStage === 'v3' && root.CzscV3Module && typeof root.CzscV3Module.renderV3Page === 'function') {
       root.CzscV3Module.renderV3Page();
       return;
