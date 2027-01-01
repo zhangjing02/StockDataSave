@@ -702,6 +702,7 @@
     lastEval: null,
     lastAntiFake: null,
     showSensitivity: false,
+    loading: false,
     cacheDaily: {}, // sym -> bars[]
     paramsBySymbol: safeStorageGet(STORAGE_PARAMS_KEY, {}),
     notesBySymbol: safeStorageGet(STORAGE_NOTES_KEY, {}),
@@ -712,6 +713,80 @@
     catalogFilter: 'all',
     catalogSort: 'edge',
   };
+
+  function buildSymbolSelectHtml(activeSym, id = 'lsSymbolSelect') {
+    const cfg = root.APP_CONFIG || {};
+    const names = cfg.names || {};
+    const groups = [
+      ['美股', cfg.stocks || []],
+      ['A股', cfg.cn_stocks || []],
+      ['ETF', cfg.etfs || []],
+      ['加密', cfg.crypto || []],
+    ];
+    const opts = groups
+      .filter(([, list]) => list.length > 0)
+      .map(([label, list]) => {
+        const items = list.map(s => {
+          const nm = names[s] ? `${s} · ${names[s]}` : s;
+          return `<option value="${escapeHtml(s)}" ${s === activeSym ? 'selected' : ''}>${escapeHtml(nm)}</option>`;
+        }).join('');
+        return `<optgroup label="${label}">${items}</optgroup>`;
+      }).join('');
+    return `<select id="${id}" class="ls-sym-select" onchange="if(typeof onSelectSymbol==='function') onSelectSymbol(this.value);" title="快速切换当前研究标的">${opts}</select>`;
+  }
+
+  function setActiveSymbol(sym) {
+    if (!sym) return;
+    runtime.symbol = sym;
+    const cached = runtime.cacheDaily[sym] || [];
+    runtime.dailyBars = cached;
+    runtime.chipHistory = [];
+    runtime.showSensitivity = false;
+    runtime.loading = !cached.length;
+    if (cached.length > 0) {
+      const p = getParams(sym);
+      runtime.lastEval = evaluateLowerShadow(cached, p, []);
+      runtime.lastAntiFake = computeAntiFakeScore(cached, []);
+    } else {
+      runtime.lastEval = null;
+      runtime.lastAntiFake = null;
+    }
+    updateQuickStrip();
+    const tab = typeof document !== 'undefined' ? document.getElementById('tabLowerShadow') : null;
+    if (tab && tab.style.display !== 'none') {
+      renderPage();
+    }
+  }
+
+  async function ensureSymbolSynced(sym) {
+    const target = sym || root.currentSymbol || runtime.symbol || 'AAPL';
+    if (runtime.symbol !== target) {
+      setActiveSymbol(target);
+    } else {
+      renderPage();
+    }
+    if (!runtime.dailyBars.length) {
+      runtime.loading = true;
+      renderPage();
+      const daily = await ensureDailyBars(target, '1d', []);
+      if (runtime.symbol !== target) return;
+      runtime.loading = false;
+      runtime.dailyBars = daily;
+      if (daily.length > 0) {
+        const p = getParams(target);
+        runtime.lastEval = evaluateLowerShadow(daily, p, []);
+        runtime.lastAntiFake = computeAntiFakeScore(daily, []);
+      } else {
+        runtime.lastEval = null;
+        runtime.lastAntiFake = null;
+      }
+      updateQuickStrip();
+      const tab = typeof document !== 'undefined' ? document.getElementById('tabLowerShadow') : null;
+      if (tab && tab.style.display !== 'none') {
+        renderPage();
+      }
+    }
+  }
 
   function getCalibratedEntry(sym) {
     if (!runtime.calibratedCatalog || !runtime.calibratedCatalog.symbols) return null;
@@ -840,15 +915,25 @@
   }
 
   async function onSymbolDataLoaded(symbol, tf, data, chipHistory) {
+    const activeSym = root.currentSymbol || symbol;
+    if (symbol && activeSym && symbol !== activeSym) return;
     runtime.symbol = symbol;
-    const daily = await ensureDailyBars(symbol, tf, data);
+    runtime.loading = false;
+    const hasIncoming = Array.isArray(data) && data.length > 0;
+    const daily = hasIncoming ? await ensureDailyBars(symbol, tf, data) : (runtime.cacheDaily[symbol] || []);
+    if ((root.currentSymbol || symbol) !== symbol) return;
     runtime.dailyBars = daily;
     runtime.chipHistory = tf === '1d' ? (chipHistory || []) : [];
     runtime.showSensitivity = false;
 
-    const p = getParams(symbol);
-    runtime.lastEval = evaluateLowerShadow(daily, p, runtime.chipHistory);
-    runtime.lastAntiFake = computeAntiFakeScore(daily, runtime.chipHistory);
+    if (daily.length > 0) {
+      const p = getParams(symbol);
+      runtime.lastEval = evaluateLowerShadow(daily, p, runtime.chipHistory);
+      runtime.lastAntiFake = computeAntiFakeScore(daily, runtime.chipHistory);
+    } else {
+      runtime.lastEval = null;
+      runtime.lastAntiFake = null;
+    }
 
     updateQuickStrip();
     if (typeof root.syncChartMarkers === 'function') root.syncChartMarkers();
@@ -1188,7 +1273,31 @@
     const bars = runtime.dailyBars || [];
 
     if (!bars.length) {
-      rootEl.innerHTML = `<div class="ls-section-card"><h3>长下影研究 · ${escapeHtml(sym)}</h3><p class="ls-muted">正在加载 ${escapeHtml(sym)} 日线数据，或当前标的无可用日线。</p></div>`;
+      const calEntry = getCalibratedEntry(sym);
+      const statusMsg = runtime.loading
+        ? `正在加载 <b>${escapeHtml(sym)}</b> 日线数据...`
+        : `<b>${escapeHtml(sym)}</b> 暂未获取到云端日线数据（如刚新增 A股标的，请等待 GitHub Actions 同步至 <code>data-sync</code> 分支后再刷新）。`;
+      const calHint = calEntry
+        ? `<div class="ls-tiny" style="margin-top:8px;">已加载离线寻优参数：下影占比 ≥${calEntry.params.shadowRatioMin}% / 长度 ≥${calEntry.params.shadowLenMin}% / 前5日 ≤${calEntry.params.dropMaxPct}% · 历史4日上涨 <b>${calEntry.stats.upRate}%</b> (基准 ${calEntry.baseline.upRate}%) · 评级 ${tierBadge(calEntry.confidence_tier)}</div>`
+        : '';
+      rootEl.innerHTML = `
+        <div class="ls-header-bar">
+          <div>
+            <h2>
+              <button type="button" class="btn btn-sm btn-outline" onclick="switchMainTab('chart')"><i class="fas fa-arrow-left"></i> 返回图表</button>
+              长下影线形态（超跌承接）· ${escapeHtml(sym)}
+              ${buildSymbolSelectHtml(sym, 'lsSymbolSelect')}
+            </h2>
+          </div>
+        </div>
+        ${buildDailyRadarSection()}
+        <div class="ls-section-card">
+          <h3>数据状态 · ${escapeHtml(sym)}</h3>
+          <p class="ls-muted">${statusMsg}</p>
+          ${calHint}
+        </div>
+        ${buildCatalogSection(sym)}
+      `;
       return;
     }
 
@@ -1319,7 +1428,7 @@
     rootEl.innerHTML = `
       <div class="ls-header-bar">
         <div>
-          <h2><button type="button" class="btn btn-sm btn-outline" onclick="switchMainTab('chart')"><i class="fas fa-arrow-left"></i> 返回图表</button> 长下影线形态（超跌承接）· ${escapeHtml(sym)}</h2>
+          <h2><button type="button" class="btn btn-sm btn-outline" onclick="switchMainTab('chart')"><i class="fas fa-arrow-left"></i> 返回图表</button> 长下影线形态（超跌承接）· ${escapeHtml(sym)} ${buildSymbolSelectHtml(sym, 'lsSymbolSelect')}</h2>
           <div class="ls-tiny">数据范围：${fmtDateFromTime(bars[0].time)} ~ ${fmtDateFromTime(bars[bars.length - 1].time)}（共 ${bars.length} 根日K）· 当前参数来源：<b>${sourceLabel}</b> · 近20日 ATR：<b>${ev.atrPct}%</b>${calMetaHtml}</div>
         </div>
         <div class="ls-header-btns">
@@ -1722,6 +1831,8 @@
     computeAntiFakeScore,
     verifyPrediction,
     onSymbolDataLoaded,
+    setActiveSymbol,
+    ensureSymbolSynced,
     getChartMarkers,
     updateQuickStrip,
     renderPage,

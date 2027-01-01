@@ -118,6 +118,7 @@ let subCharts = {};     // Store MACD/RSI/KDJ/CCI chart instances
 let marketInfo = {};    // NEW: global market metadata (floatShares, etc.)
 let chipHistory = [];   // NEW: pre-calculated distributions per bar
 let lastChipIndex = -1; // Track which index is currently shown
+let chartLoadSeq = 0;   // Monotonic guard against out-of-order async loads
 
 let chartReady;
 let resolveChartReady;
@@ -380,6 +381,7 @@ function renderWatchlist() {
 function onSelectSymbol(sym) {
   state.symbol = sym;
   currentSymbol = sym;
+  window.currentSymbol = sym;
   if (!state.wlFilter) {
     state.wlCategory = getSymbolCategory(sym);
   }
@@ -389,6 +391,14 @@ function onSelectSymbol(sym) {
   const name = CONFIG.names[sym] || sym;
   const headerSymbolName = document.getElementById('headerSymbolName');
   if (headerSymbolName) headerSymbolName.innerText = `${name} (${sym})`;
+
+  // Immediately synchronize research/eval modules so switching tabs never shows stale AAPL
+  if (window.LowerShadowModule && typeof window.LowerShadowModule.setActiveSymbol === 'function') {
+    window.LowerShadowModule.setActiveSymbol(sym);
+  }
+  if (window.StrategyEvalModule && typeof window.StrategyEvalModule.setActiveSymbol === 'function') {
+    window.StrategyEvalModule.setActiveSymbol(sym);
+  }
   
   loadChartData(state.symbol, state.tf);
 }
@@ -412,9 +422,21 @@ function switchMainTab(tabId) {
       if(chart) chart.applyOptions({ width: document.getElementById('chartContainer').clientWidth });
     }, 100);
   } else if (tabId === 'lowerShadow') {
-    if (window.LowerShadowModule) window.LowerShadowModule.renderPage();
+    if (window.LowerShadowModule) {
+      if (typeof window.LowerShadowModule.ensureSymbolSynced === 'function') {
+        window.LowerShadowModule.ensureSymbolSynced(state.symbol);
+      } else {
+        window.LowerShadowModule.renderPage();
+      }
+    }
   } else if (tabId === 'eval') {
-    if (window.StrategyEvalModule) window.StrategyEvalModule.renderPage();
+    if (window.StrategyEvalModule) {
+      if (typeof window.StrategyEvalModule.ensureSymbolSynced === 'function') {
+        window.StrategyEvalModule.ensureSymbolSynced(state.symbol);
+      } else {
+        window.StrategyEvalModule.renderPage();
+      }
+    }
   } else if (tabId === 'news') {
     loadNews();
   }
@@ -668,6 +690,7 @@ function initChart() {
 }
 
 async function loadChartData(symbol, tf) {
+  const mySeq = ++chartLoadSeq;
   showLoading(true);
   hideError();
 
@@ -682,36 +705,56 @@ async function loadChartData(symbol, tf) {
 
   try {
     let data = await fetchPriceData(symbol, fetchTf);
+    if (mySeq !== chartLoadSeq) return;
     if (!data || data.length === 0) {
       if(tf !== '1d') {
           // fallback to 1d
           data = await fetchPriceData(symbol, '1d');
+          if (mySeq !== chartLoadSeq) return;
       }
       if(!data || data.length === 0) {
           showError(`⚠️ No data found for ${symbol}.`);
+          if (window.LowerShadowModule) {
+            await window.LowerShadowModule.onSymbolDataLoaded(symbol, fetchTf, [], []);
+          }
+          if (window.StrategyEvalModule) {
+            await window.StrategyEvalModule.onSymbolDataLoaded(symbol, fetchTf, []);
+          }
+          if (window.SectorComparisonModule) {
+            await window.SectorComparisonModule.onSymbolDataLoaded(chart, symbol, fetchTf, []);
+          }
           return;
       }
     }
 
     await renderChart(data, tf);
+    if (mySeq !== chartLoadSeq) return;
     currentPriceData = data; // Save for Lab
     updateStats(symbol, data);
-    await loadSignals(symbol, fetchTf);
-    await loadChips(symbol); // New: Load Volume Profile
+
+    // Sync strategy/eval panels immediately before slower signal/chip requests
     if (window.LowerShadowModule) {
-      await window.LowerShadowModule.onSymbolDataLoaded(symbol, fetchTf, data, chipHistory);
+      await window.LowerShadowModule.onSymbolDataLoaded(symbol, fetchTf, data, []);
+      if (mySeq !== chartLoadSeq) return;
     }
     if (window.StrategyEvalModule) {
       await window.StrategyEvalModule.onSymbolDataLoaded(symbol, fetchTf, data);
+      if (mySeq !== chartLoadSeq) return;
     }
     if (window.SectorComparisonModule) {
       await window.SectorComparisonModule.onSymbolDataLoaded(chart, symbol, fetchTf, data);
+      if (mySeq !== chartLoadSeq) return;
     }
 
+    await loadSignals(symbol, fetchTf);
+    if (mySeq !== chartLoadSeq) return;
+    await loadChips(symbol); // New: Load Volume Profile
+
   } catch (e) {
+    if (mySeq !== chartLoadSeq) return;
     showError(`❌ Failed to load: ${e.message}`);
   } finally {
-    showLoading(false);
+    if (mySeq === chartLoadSeq) showLoading(false);
   }
 }
 

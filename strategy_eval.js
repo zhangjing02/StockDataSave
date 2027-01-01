@@ -593,6 +593,8 @@
   const runtime = {
     symbol: 'AAPL',
     dailyBars: [],
+    cacheDaily: {},
+    loading: false,
     remoteReport: null,
     scope: 'symbol',        // 'symbol' | 'all75'
     regimeDim: 'trend',     // 'trend' | 'vol' | 'pos'
@@ -603,6 +605,68 @@
     sortBy: 'date',         // 'date' | 'gain' | 'loss'
     visibleLimit: 50,
   };
+
+  function buildSymbolSelectHtml(activeSym, id = 'seSymbolSelect') {
+    const cfg = root.APP_CONFIG || {};
+    const names = cfg.names || {};
+    const groups = [
+      ['美股', cfg.stocks || []],
+      ['A股', cfg.cn_stocks || []],
+      ['ETF', cfg.etfs || []],
+      ['加密', cfg.crypto || []],
+    ];
+    const opts = groups
+      .filter(([, list]) => list.length > 0)
+      .map(([label, list]) => {
+        const items = list.map(s => {
+          const nm = names[s] ? `${s} · ${names[s]}` : s;
+          return `<option value="${escapeHtml(s)}" ${s === activeSym ? 'selected' : ''}>${escapeHtml(nm)}</option>`;
+        }).join('');
+        return `<optgroup label="${label}">${items}</optgroup>`;
+      }).join('');
+    return `<select id="${id}" class="ls-sym-select" onchange="if(typeof onSelectSymbol==='function') onSelectSymbol(this.value);" title="快速切换当前复盘标的">${opts}</select>`;
+  }
+
+  function setActiveSymbol(sym) {
+    if (!sym) return;
+    runtime.symbol = sym;
+    const cached = runtime.cacheDaily[sym] || [];
+    runtime.dailyBars = cached;
+    runtime.loading = !cached.length;
+    const tab = typeof document !== 'undefined' ? document.getElementById('tabEval') : null;
+    if (tab && tab.style.display !== 'none') {
+      renderPage();
+    }
+  }
+
+  async function ensureSymbolSynced(sym) {
+    const target = sym || root.currentSymbol || runtime.symbol || 'AAPL';
+    if (runtime.symbol !== target) {
+      setActiveSymbol(target);
+    } else {
+      renderPage();
+    }
+    if (!runtime.dailyBars.length && typeof root.fetchPriceData === 'function') {
+      runtime.loading = true;
+      renderPage();
+      try {
+        const d = await root.fetchPriceData(target, '1d');
+        if (runtime.symbol !== target) return;
+        runtime.loading = false;
+        if (Array.isArray(d) && d.length > 0) {
+          runtime.cacheDaily[target] = d;
+          runtime.dailyBars = d;
+        }
+      } catch (_) {
+        if (runtime.symbol !== target) return;
+        runtime.loading = false;
+      }
+      const tab = typeof document !== 'undefined' ? document.getElementById('tabEval') : null;
+      if (tab && tab.style.display !== 'none') {
+        renderPage();
+      }
+    }
+  }
 
   async function initRemoteReport() {
     if (typeof fetch !== 'function') return;
@@ -631,14 +695,30 @@
   }
 
   async function onSymbolDataLoaded(symbol, tf, data) {
+    const activeSym = root.currentSymbol || symbol;
+    if (symbol && activeSym && symbol !== activeSym) return;
     runtime.symbol = symbol;
+    runtime.loading = false;
     if (tf === '1d' && Array.isArray(data) && data.length > 0) {
+      runtime.cacheDaily[symbol] = data;
       runtime.dailyBars = data;
-    } else if (typeof root.fetchPriceData === 'function') {
+    } else if (runtime.cacheDaily[symbol] && runtime.cacheDaily[symbol].length > 0) {
+      runtime.dailyBars = runtime.cacheDaily[symbol];
+    } else if (Array.isArray(data) && data.length > 0 && typeof root.fetchPriceData === 'function') {
       try {
         const d = await root.fetchPriceData(symbol, '1d');
-        if (Array.isArray(d) && d.length > 0) runtime.dailyBars = d;
-      } catch (_) {}
+        if ((root.currentSymbol || symbol) !== symbol) return;
+        if (Array.isArray(d) && d.length > 0) {
+          runtime.cacheDaily[symbol] = d;
+          runtime.dailyBars = d;
+        } else {
+          runtime.dailyBars = [];
+        }
+      } catch (_) {
+        runtime.dailyBars = [];
+      }
+    } else {
+      runtime.dailyBars = [];
     }
     const tab = typeof document !== 'undefined' ? document.getElementById('tabEval') : null;
     if (tab && tab.style.display !== 'none') {
@@ -859,7 +939,7 @@
         <div>
           <h2>
             <button type="button" class="btn btn-sm btn-outline" onclick="switchMainTab('chart')"><i class="fas fa-arrow-left"></i> 返回图表</button>
-            历史预测统计 · ${isAll ? `全市场 ${report.total_symbols || 77} 标的汇总` : escapeHtml(sym)}
+            历史预测统计 · ${isAll ? `全市场 ${report.total_symbols || 77} 标的汇总` : `${escapeHtml(sym)} ${buildSymbolSelectHtml(sym, 'seSymbolSelect')}`}
           </h2>
           <div class="ls-tiny">统一验证窗口：信号发出后 <b>4 个交易日</b>（无未来函数）· 数据截至 <b>${escapeHtml(report.scan_date || '--')}</b> · 口径：命中 = 收涨且盘中冲高超目标涨幅；部分 = 只满足其一。</div>
         </div>
@@ -1060,6 +1140,8 @@
     evaluateAllStrategiesForSymbol,
     initRemoteReport,
     onSymbolDataLoaded,
+    setActiveSymbol,
+    ensureSymbolSynced,
     renderPage,
     setScope,
     setRegimeDim,
