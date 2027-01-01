@@ -648,10 +648,17 @@
   async function initBenchmark() {
     if (typeof fetch !== 'function') return;
     try {
-      const wrapUrl = typeof root.getCacheUrl === 'function' ? root.getCacheUrl : (u => u);
-      const res = await fetch(wrapUrl('./czsc_v1_benchmark.json'));
-      if (res.ok) {
-        runtime.benchmark = await res.json();
+      let data = null;
+      if (root.QuantApi && typeof root.QuantApi.getJson === 'function') {
+        data = await root.QuantApi.getJson('/api/v1/strategy/benchmarks?stage=v1');
+      }
+      if (!data) {
+        const wrapUrl = typeof root.getCacheUrl === 'function' ? root.getCacheUrl : (u => u);
+        const res = await fetch(wrapUrl('./czsc_v1_benchmark.json'));
+        if (res.ok) data = await res.json();
+      }
+      if (data) {
+        runtime.benchmark = data;
         const tab = document.getElementById('tabStrategy');
         if (tab && tab.style.display !== 'none') renderPage();
       }

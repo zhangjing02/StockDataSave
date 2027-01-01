@@ -129,6 +129,9 @@ function bootstrap() {
   switchSidebarTab(state.sidebarTab);
   onSelectSymbol(state.symbol); // Initializes header text
   initChart();
+  if (window.QuantApi && typeof window.QuantApi.checkHealth === 'function') {
+    window.QuantApi.checkHealth();
+  }
   if (window.LowerShadowModule && typeof window.LowerShadowModule.initRemoteData === 'function') {
     window.LowerShadowModule.initRemoteData();
   }
@@ -795,7 +798,31 @@ async function fetchPriceData(symbol, tf) {
   // Mapping for frontend TFs to CSV suffixes
   let fetchInterval = tf;
   if(tf === '5d') fetchInterval = '1m';
-  
+
+  // Stage 1: Prefer Cloud Run / Local FastAPI (/api/v1 backed by R2 Parquet)
+  if (window.QuantApi && typeof window.QuantApi.getJson === 'function') {
+    const apiData = await window.QuantApi.getJson(
+      `/api/v1/market/bars?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(fetchInterval)}`
+    );
+    if (apiData && Array.isArray(apiData.bars) && apiData.bars.length > 0) {
+      return apiData.bars
+        .map(b => {
+          const vol = Number(b.volume || 0);
+          return {
+            time: Number(b.time),
+            open: Number(b.open),
+            high: Number(b.high),
+            low: Number(b.low),
+            close: Number(b.close),
+            value: vol,
+            volume: vol
+          };
+        })
+        .sort((a, b) => a.time - b.time);
+    }
+  }
+
+  // Stage 2: Silent fallback to GitHub data-sync CSV
   const url = getCacheUrl(`${CONFIG.RAW_BASE}/${CONFIG.DATA_PATH}/${symbol}_${fetchInterval}.csv`);
   const res = await fetch(url);
   if (!res.ok) return [];
@@ -1290,24 +1317,17 @@ async function loadSignals(symbol, tf) {
 
   // 2. Hybrid Load Logic
   let loaded = false;
-  const isLocalEnv = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-  
   try {
-    // Stage 1: Try Local API (Dynamic calculation)
-    if (isLocalEnv) {
-      console.log(`[Signals] Attempting Local API calculation...`);
-      const apiRes = await fetch(`${CONFIG.LOCAL_BASE}/api/run_strategy`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ symbol, timeframe: tf })
+    // Stage 1: Prefer Cloud Run / Local FastAPI (/api/v1/strategy/czsc/run)
+    if (window.QuantApi && typeof window.QuantApi.postJson === 'function') {
+      const apiData = await window.QuantApi.postJson('/api/v1/strategy/czsc/run', {
+        symbol,
+        timeframe: tf,
+        stage: 'v1'
       });
-      if (apiRes.ok) {
-        const resp = await apiRes.json();
-        if (resp.status === 'success') {
-          console.log(`[Signals] Local API success`);
-          renderSignalData(resp.data);
-          loaded = true;
-        }
+      if (apiData && ((apiData.bis && apiData.bis.length > 0) || (apiData.markers && apiData.markers.length > 0))) {
+        renderSignalData({ bi: apiData.bis || [], markers: apiData.markers || [] });
+        loaded = true;
       }
     }
 
@@ -1442,6 +1462,14 @@ async function loadChips(symbol) {
 
 async function loadMarketInfo() {
     try {
+        if (window.QuantApi && typeof window.QuantApi.getWatchlistCached === 'function') {
+            const wl = await window.QuantApi.getWatchlistCached();
+            if (wl && wl.market_info && Object.keys(wl.market_info).length > 0) {
+                marketInfo = wl.market_info;
+                console.log('[MarketInfo] Loaded metadata from /api/v1.');
+                return;
+            }
+        }
         const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
         const base = isLocal ? CONFIG.LOCAL_BASE : CONFIG.RAW_BASE;
         const url = getCacheUrl(`${base}/data/market_info.json`);
@@ -1895,25 +1923,21 @@ async function runBacktest() {
     // ── 3. Call FastAPI Backend for Signals ──
     let sigData = [];
     let isCzscUsed = false;
-    const isLocalEnv = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 
     // Show Loading Progress
     const loadingEl = document.getElementById('bt-loading');
     if (loadingEl) loadingEl.style.display = 'block';
 
     try {
-      // Stage 1: Local Context
-      if (isLocalEnv) {
-        const apiRes = await fetch(`${CONFIG.LOCAL_BASE}/api/run_strategy`, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ symbol: sym, timeframe: tf })
+      // Stage 1: Prefer Cloud Run / Local FastAPI (/api/v1/strategy/czsc/run)
+      if (window.QuantApi && typeof window.QuantApi.postJson === 'function') {
+        const apiData = await window.QuantApi.postJson('/api/v1/strategy/czsc/run', {
+          symbol: sym,
+          timeframe: tf,
+          stage: 'v1'
         });
-        if (apiRes.ok) {
-          const resp = await apiRes.json();
-          if (resp.status === 'success') {
-            sigData = resp.data.markers || [];
-          }
+        if (apiData && Array.isArray(apiData.markers) && apiData.markers.length > 0) {
+          sigData = apiData.markers;
         }
       }
 

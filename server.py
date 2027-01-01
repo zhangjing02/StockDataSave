@@ -45,7 +45,7 @@ app = FastAPI(title="StockDataSave Quant API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -486,6 +486,18 @@ async def api_v1_strategy_benchmarks(stage: str = Query("v6")):
     return _ok(data, source=src)
 
 
+@app.get("/api/v1/strategy/lower-shadow/catalog")
+async def api_v1_lower_shadow_catalog():
+    p_doc, src_p = r2.get_json("meta/lower_shadow_params.json", os.path.join(SCRIPT_DIR, "lower_shadow_params.json"))
+    a_doc, src_a = r2.get_json("reports/lower_shadow_alerts.json", os.path.join(DATA_DIR, "lower_shadow_alerts.json"))
+    if not p_doc and not a_doc:
+        return _err("lower-shadow catalog not found", status_code=404)
+    return _ok(
+        {"params": p_doc, "alerts": a_doc},
+        source="r2" if (src_p == "r2" or src_a == "r2") else "local",
+    )
+
+
 @app.post("/api/v1/strategy/lower-shadow/run")
 async def api_v1_lower_shadow_run(request: Request):
     payload = await request.json()
@@ -508,6 +520,16 @@ async def api_v1_lower_shadow_run(request: Request):
 
     ev = ls.evaluate_lower_shadow(bars, merged)
     return _ok({"symbol": sym, "params": merged, "evaluation": ev}, source=src)
+
+
+@app.get("/api/v1/strategy/eval/report")
+async def api_v1_eval_report():
+    doc, src = r2.get_json("reports/strategy_eval_report.json", os.path.join(DATA_DIR, "strategy_eval_report.json"))
+    if not doc:
+        doc, src = r2.get_json("reports/strategy_eval_report.json", os.path.join(SCRIPT_DIR, "strategy_eval_report.json"))
+    if not doc:
+        return _err("strategy_eval_report.json not found", status_code=404)
+    return _ok(doc, source=src)
 
 
 @app.get("/api/v1/strategy/eval/ledger")

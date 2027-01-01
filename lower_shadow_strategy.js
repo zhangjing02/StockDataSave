@@ -842,14 +842,24 @@
     const rawBase = cfg.RAW_BASE || '.';
     const wrapUrl = typeof root.getCacheUrl === 'function' ? root.getCacheUrl : (u => u);
 
-    const paramsPromise = fetch(wrapUrl('./lower_shadow_params.json'))
-      .then(r => (r.ok ? r.json() : null))
-      .catch(() => null);
-    const alertsPromise = fetch(wrapUrl(`${rawBase}/data/lower_shadow_alerts.json`))
-      .then(r => (r.ok ? r.json() : null))
-      .catch(() => null);
+    let catalog = null;
+    let alerts = null;
+    if (root.QuantApi && typeof root.QuantApi.getJson === 'function') {
+      const apiCat = await root.QuantApi.getJson('/api/v1/strategy/lower-shadow/catalog');
+      if (apiCat) {
+        if (apiCat.params && apiCat.params.symbols) catalog = apiCat.params;
+        if (apiCat.alerts && Array.isArray(apiCat.alerts.records)) alerts = apiCat.alerts;
+      }
+    }
 
-    const [catalog, alerts] = await Promise.all([paramsPromise, alertsPromise]);
+    const paramsPromise = catalog
+      ? Promise.resolve(catalog)
+      : fetch(wrapUrl('./lower_shadow_params.json')).then(r => (r.ok ? r.json() : null)).catch(() => null);
+    const alertsPromise = alerts
+      ? Promise.resolve(alerts)
+      : fetch(wrapUrl(`${rawBase}/data/lower_shadow_alerts.json`)).then(r => (r.ok ? r.json() : null)).catch(() => null);
+
+    [catalog, alerts] = await Promise.all([paramsPromise, alertsPromise]);
     if (catalog && catalog.symbols) runtime.calibratedCatalog = catalog;
     if (alerts && Array.isArray(alerts.records)) runtime.dailyAlerts = alerts;
     runtime.remoteLoaded = true;

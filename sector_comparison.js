@@ -324,6 +324,15 @@
   async function initSectorMap() {
     if (runtime.sectorMap || typeof fetch !== 'function') return runtime.sectorMap;
     try {
+      if (root.QuantApi && typeof root.QuantApi.getWatchlistCached === 'function') {
+        const wl = await root.QuantApi.getWatchlistCached();
+        if (wl && wl.sector_map && wl.sector_map.symbols) {
+          runtime.sectorMap = wl.sector_map;
+          return runtime.sectorMap;
+        }
+      }
+    } catch (_) {}
+    try {
       const wrapUrl = typeof root.getCacheUrl === 'function' ? root.getCacheUrl : (u => u);
       const res = await fetch(wrapUrl('./sector_map.json'));
       if (res.ok) {

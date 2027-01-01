@@ -675,10 +675,18 @@
     const wrapUrl = typeof root.getCacheUrl === 'function' ? root.getCacheUrl : (u => u);
 
     let data = null;
-    try {
-      const r1 = await fetch(wrapUrl(`${rawBase}/data/strategy_eval_report.json`));
-      if (r1.ok) data = await r1.json();
-    } catch (_) {}
+    if (root.QuantApi && typeof root.QuantApi.getJson === 'function') {
+      const apiData = await root.QuantApi.getJson('/api/v1/strategy/eval/report');
+      if (apiData && Array.isArray(apiData.strategies)) {
+        data = apiData;
+      }
+    }
+    if (!data) {
+      try {
+        const r1 = await fetch(wrapUrl(`${rawBase}/data/strategy_eval_report.json`));
+        if (r1.ok) data = await r1.json();
+      } catch (_) {}
+    }
     if (!data) {
       try {
         const r2 = await fetch(wrapUrl('./strategy_eval_report.json'));

@@ -158,6 +158,9 @@
              <span id="headerSymbolName" class="header-ticker">Apple Inc. (AAPL)</span>
           </div>
           <div class="header-right">
+            <span id="apiStatusPill" class="api-status-pill loading" title="数据源与后端 API 状态">
+              <span class="api-dot"></span><span class="api-label">连接后端...</span>
+            </span>
             <button type="button" id="evalCenterBtn" class="header-pill-btn" onclick="switchMainTab('eval')" title="查看历史预测命中/失败统计与多策略行情对比">
               <i class="fas fa-clipboard-check"></i> 预测复盘
             </button>
@@ -411,6 +414,7 @@ results = on_calculate(df)
       </main>
     </div>
   </div>
+  <script src="api_client.js"></script>
   <script src="sector_comparison.js"></script>
   <script src="lower_shadow_strategy.js"></script>
   <script src="strategy_eval.js"></script>

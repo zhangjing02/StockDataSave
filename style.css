@@ -2429,3 +2429,49 @@ input:checked + .sl-slider:before { transform: translateX(16px); background-colo
 .czsc-v6-pill.risk input {
   accent-color: #f59e0b;
 }
+
+/* Backend API / R2 status pill in header */
+.api-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  user-select: none;
+  cursor: default;
+  transition: all 0.2s ease;
+}
+.api-status-pill .api-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+.api-status-pill.online {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.42);
+}
+.api-status-pill.online .api-dot {
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
+}
+.api-status-pill.fallback {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.42);
+}
+.api-status-pill.fallback .api-dot {
+  background: #f59e0b;
+}
+.api-status-pill.loading .api-dot {
+  background: #60a5fa;
+}
