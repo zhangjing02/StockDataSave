@@ -64,6 +64,10 @@
     return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
   }
 
+  function currencySymbol(sym) {
+    return /\.(SS|SZ)$/i.test(String(sym || '')) ? '¥' : '$';
+  }
+
   function pctStr(v, digits = 2, signed = true) {
     if (v == null || !Number.isFinite(Number(v))) return '--';
     const n = Number(v);
@@ -728,7 +732,14 @@
     renderPage();
   }
 
+  function buildStageTabsHtml() {
+    const el = document.getElementById('czscStageTabs');
+    if (!el) return;
+    el.innerHTML = `<button type="button" class="czsc-stage-tab active">V1 几何底座</button>`;
+  }
+
   function buildHeaderBar(sym) {
+    buildStageTabsHtml();
     const bar = document.getElementById('czscVersionBar');
     if (!bar) return;
     const pills = V1_PRESETS.map(p =>
@@ -850,6 +861,7 @@
       : '<tr><td colspan="8" class="ls-muted" style="text-align:center;">当前参数下无成笔确认信号。</td></tr>';
 
     const curDesc = V1_PRESETS.find(p => p.id === runtime.activePresetId)?.description || '自定义参数组合（已按无未来函数收盘确认计算）。';
+    const ccy = currencySymbol(sym);
 
     resPanel.innerHTML = `
       <div class="sr-header-info">
@@ -868,7 +880,7 @@
       <div class="sr-chart-section">
         <div class="sr-chart-header">
           <span class="sr-chart-title"><i class="fas fa-chart-area"></i> 累计资产净值曲线（${escapeHtml(getActiveLabel())} · 零未来函数）</span>
-          <span class="sr-capital-info">初始 $${Math.round(activeBt.initialCapital).toLocaleString()} → 最终 $${Math.round(activeBt.finalCapital).toLocaleString()}</span>
+          <span class="sr-capital-info">初始 ${ccy}${Math.round(activeBt.initialCapital).toLocaleString()} → 最终 ${ccy}${Math.round(activeBt.finalCapital).toLocaleString()}</span>
         </div>
         <div id="equityChartContainer" class="equity-chart-box"></div>
       </div>
@@ -927,8 +939,18 @@
     selectPreset,
     runFromForm,
     renderPage,
+    escapeHtml,
+    fmtDate,
+    pctStr,
+    round1,
+    round2,
+    currencySymbol,
+    buildSymbolSelectHtml,
     getActiveConfig: () => ({ ...runtime.activeConfig }),
     getActiveLabel,
+    getRuntimeBars: () => runtime.bars || [],
+    getRuntimeSymbol: () => runtime.symbol || root.currentSymbol || 'AAPL',
+    isRuntimeLoading: () => !!runtime.loading,
   };
 
   root.CzscV1Module = api;

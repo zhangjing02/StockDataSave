@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated_at": "2027-01-01T14:29:30Z",
+  "generated_at": "2027-01-01T14:43:18Z",
   "scan_date": "2027-01-01",
   "total_symbols": 76,
   "baseline": {
@@ -25,7 +25,7 @@
         "min_bi_len": 7,
         "fx_strength": "all"
       },
-      "buy_count": 6536,
+      "buy_count": 6537,
       "sell_count": 6397,
       "avg_lag_bars": 1.25,
       "bi_break_rate": 55.4,
@@ -121,7 +121,7 @@
           "bis": 92,
           "buys": 96,
           "sells": 107,
-          "cagr": 2.46,
+          "cagr": 2.41,
           "mdd": -69.36,
           "sharpe": 0.21,
           "win_rate": 66.7
@@ -138,7 +138,7 @@
         "min_bi_len": 6,
         "fx_strength": "all"
       },
-      "buy_count": 7930,
+      "buy_count": 7931,
       "sell_count": 7755,
       "avg_lag_bars": 1.24,
       "bi_break_rate": 47.5,
@@ -234,7 +234,7 @@
           "bis": 134,
           "buys": 124,
           "sells": 133,
-          "cagr": -3.67,
+          "cagr": -3.71,
           "mdd": -67.15,
           "sharpe": 0.08,
           "win_rate": 54.5
@@ -251,7 +251,7 @@
         "min_bi_len": 6,
         "fx_strength": "medium_or_strong"
       },
-      "buy_count": 4876,
+      "buy_count": 4877,
       "sell_count": 4787,
       "avg_lag_bars": 1.23,
       "bi_break_rate": 39.9,
@@ -347,7 +347,7 @@
           "bis": 134,
           "buys": 65,
           "sells": 72,
-          "cagr": -13.14,
+          "cagr": -13.18,
           "mdd": -72.1,
           "sharpe": -0.17,
           "win_rate": 45.7
