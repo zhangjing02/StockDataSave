@@ -69,6 +69,7 @@ function getCacheUrl(url) {
 let state = {
   symbol:   'AAPL',
   tf:       '1d',
+  sidebarTab: 'watchlist',
   wlCategory: 'stocks', // NEW: watchlist category
   wlFilter: '',
   searchKeyword: '',
@@ -116,7 +117,7 @@ chartReady = new Promise(resolve => { resolveChartReady = resolve; });
 
 // ── Init ─────────────────────────────────────────────────
 function bootstrap() {
-  renderWatchlist();
+  switchSidebarTab(state.sidebarTab);
   onSelectSymbol(state.symbol); // Initializes header text
   initChart();
   loadMarketInfo().then(() => {
@@ -225,6 +226,33 @@ document.addEventListener('click', (e) => {
 
 // ── Watchlist & Search Logic ─────────────────────────────
 // ── End of search logic ───────────────────────────────────
+
+// ── Sidebar Mode Tabs (click or Tab key) ──────────────────
+function switchSidebarTab(tab) {
+  state.sidebarTab = tab === 'controls' ? 'controls' : 'watchlist';
+  const paneWl = document.getElementById('sidebarPaneWatchlist');
+  const paneCtrl = document.getElementById('sidebarPaneControls');
+  if (paneWl) paneWl.style.display = state.sidebarTab === 'watchlist' ? 'flex' : 'none';
+  if (paneCtrl) paneCtrl.style.display = state.sidebarTab === 'controls' ? 'flex' : 'none';
+
+  document.querySelectorAll('#sidebarTabs .sb-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.sbTab === state.sidebarTab);
+  });
+
+  if (state.sidebarTab === 'watchlist') {
+    renderWatchlist();
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const el = document.activeElement;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) {
+    return;
+  }
+  e.preventDefault();
+  switchSidebarTab(state.sidebarTab === 'watchlist' ? 'controls' : 'watchlist');
+});
 
 // ── Persistent Watchlist Panel ───────────────────────────
 function getSymbolCategory(sym) {
