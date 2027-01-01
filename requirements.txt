@@ -11,7 +11,3 @@ requests
 jinja2
 aiofiles
 pydantic
-yfinance
-czsc
-deep-translator
-lxml

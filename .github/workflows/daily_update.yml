@@ -42,6 +42,8 @@ jobs:
       - name: Fetch stock data
         env:
           TIINGO_API_KEY: ${{ secrets.TIINGO_API_KEY }}
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
         run: python us_data_fetcher.py --force
 
       - name: Run CZSC Analysis

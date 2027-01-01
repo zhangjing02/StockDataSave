@@ -7,15 +7,17 @@ import sys
 from datetime import date, datetime
 
 
-TARGET_INTERVALS = ("1m", "1d", "1wk", "1mo")
+TARGET_INTERVALS = ("1m", "5m", "1d", "1wk", "1mo")
 MIN_ROWS_BY_INTERVAL = {
     "1m": 100,
+    "5m": 50,
     "1d": 50,
     "1wk": 20,
     "1mo": 12,
 }
 DEFAULT_MAX_LAG_BY_INTERVAL = {
     "1m": 3,
+    "5m": 3,
     "1d": 3,
     "1wk": 10,
     "1mo": 40,
@@ -195,8 +197,8 @@ def _read_signal_summary(signal_path):
 
 
 def _get_lag_limit(interval, ticker, default_map):
-    # Tiingo crypto 1m feed can lag behind stock intraday feed by a few days.
-    if interval == "1m" and "-" in ticker:
+    # Crypto intraday feeds can lag behind stock intraday feeds by a few days.
+    if interval in {"1m", "5m"} and "-" in ticker:
         return max(default_map[interval], 7)
     return default_map[interval]
 
@@ -258,8 +260,8 @@ def main():
             and os.path.isfile(os.path.join(signals_dir, x))
         ]
 
-    csv_pattern = re.compile(r"^(?P<ticker>.+)_(?P<interval>1m|1d|1wk|1mo)\.csv$")
-    signal_pattern = re.compile(r"^(?P<ticker>.+)_(?P<interval>1m|1d|1wk|1mo)_signals\.json$")
+    csv_pattern = re.compile(r"^(?P<ticker>.+)_(?P<interval>1m|5m|1d|1wk|1mo)\.csv$")
+    signal_pattern = re.compile(r"^(?P<ticker>.+)_(?P<interval>1m|5m|1d|1wk|1mo)_signals\.json$")
 
     csv_pairs = _collect_generated_pairs(csv_paths, csv_pattern)
     signal_pairs = _collect_generated_pairs(signal_paths, signal_pattern)

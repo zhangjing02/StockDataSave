@@ -1,80 +1,86 @@
-import yfinance as yf
-import pandas as pd
-import os
-import json
-import time
-import random
-from datetime import datetime, timedelta
-import requests
-
-import sys
 import io
+import json
+import os
+import random
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+
+import pandas as pd
+import requests
+import yfinance as yf
 
 # Force UTF-8 encoding for stdout on Windows to prevent UnicodeEncodeError
 if sys.platform == "win32":
-    # Python 3.7+ supports reconfigure
     try:
-        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stdout.reconfigure(encoding="utf-8")
     except AttributeError:
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+
 
 def safe_print(*args, **kwargs):
-    """Print with explicit flush to ensure logs appear in real-time"""
-    kwargs['flush'] = True
+    """Print with explicit flush to ensure logs appear in real-time."""
+    kwargs["flush"] = True
     print(*args, **kwargs)
 
-# User-Agent rotation list to avoid yfinance rate limits
+
 USER_AGENTS = [
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36',
-    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Safari/537.36',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/115.0',
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:109.0) Gecko/20100101 Firefox/115.0'
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/115.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:109.0) Gecko/20100101 Firefox/115.0",
 ]
 
-# Set up global yfinance Session with User-Agent
 yf_session = requests.Session()
-yf_session.headers.update({
-    'User-Agent': random.choice(USER_AGENTS)
-})
+yf_session.headers.update({"User-Agent": random.choice(USER_AGENTS)})
 
-# Configuration
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 WATCHLIST_PATH = os.path.join(SCRIPT_DIR, "watch_list.json")
 DATA_DIR = os.path.join(SCRIPT_DIR, "data")
 MARKET_INFO_PATH = os.path.join(DATA_DIR, "market_info.json")
 os.makedirs(DATA_DIR, exist_ok=True)
 
-# Timeframes to fetch
-# format: (interval, period)
+# Raw intervals fetched directly; 1wk and 1mo are resampled locally from merged 1d.
 TIMEFRAMES = [
-    ("1m", "7d"),    # 分时 / 7日 (Tiingo IEX 1min)
-    ("1d", "5y"),    # 日K (Daily)
-    ("1wk", "max"),  # 周K (Weekly)
-    ("1mo", "max")   # 月K (Monthly)
+    ("1m", "7d"),
+    ("5m", "60d"),
+    ("1d", "5y"),
 ]
 
-# Parse multiple Tiingo API keys from environment variable (comma separated)
+# Rolling retention caps (days) for high-frequency CSVs so data-sync stays lean.
+RETENTION_DAYS = {
+    "1m": 60,
+    "5m": 365,
+}
+
+INTRADAY_INTERVALS = {"1m", "5m"}
+CANONICAL_COLS = ["Open", "High", "Low", "Close", "Volume"]
+
+# Tiingo keys (comma separated)
 env_keys = os.getenv("TIINGO_API_KEY", "")
-if env_keys:
-    TIINGO_API_KEYS = [k.strip() for k in env_keys.split(",") if k.strip()]
-else:
-    TIINGO_API_KEYS = []
+TIINGO_API_KEYS = [k.strip() for k in env_keys.split(",") if k.strip()] if env_keys else []
+
+# Alpaca keys (free Basic tier supports historical SIP bars older than 15 minutes)
+ALPACA_API_KEY = os.getenv("ALPACA_API_KEY") or os.getenv("APCA_API_KEY_ID") or ""
+ALPACA_SECRET_KEY = os.getenv("ALPACA_SECRET_KEY") or os.getenv("APCA_API_SECRET_KEY") or ""
+ALPACA_DATA_FEED = os.getenv("ALPACA_DATA_FEED", "sip")
+
 
 class TiingoClient:
     def __init__(self, api_keys):
         self.api_keys = [k for k in api_keys if k]
         self.current_key_idx = 0
-        # Audit Stats
         self.stats = {
             key: {
-                "success": 0, 
-                "429": 0, 
-                "403": 0, 
-                "timeout": 0, 
+                "success": 0,
+                "429": 0,
+                "403": 0,
+                "timeout": 0,
                 "error": 0,
-                "latencies": []
-            } for key in self.api_keys
+                "latencies": [],
+            }
+            for key in self.api_keys
         }
 
     def get_current_key(self):
@@ -88,54 +94,68 @@ class TiingoClient:
         old_key = self.get_current_key()
         self.current_key_idx = (self.current_key_idx + 1) % len(self.api_keys)
         new_key = self.get_current_key()
-        safe_print(f"      [Tiingo] Rate limit hit for key ...{old_key[-8:]}. Switching to key ...{new_key[-8:]}")
+        safe_print(
+            f"      [Tiingo] Rate limit hit for key ...{old_key[-8:]}. "
+            f"Switching to key ...{new_key[-8:]}"
+        )
         return True
 
     def request(self, url, params, max_retries=3):
         retries = 0
-        wait_time = 60 # Default wait time for 429
+        rotated_in_round = 0
+        wait_time = 60
 
         while retries < max_retries:
             key = self.get_current_key()
             if not key:
                 return None
-            
+
             params["token"] = key
             start_time = time.time()
             try:
                 response = requests.get(url, params=params, timeout=15)
                 elapsed = time.time() - start_time
                 self.stats[key]["latencies"].append(elapsed)
-                
-                # Audit Log
-                safe_print(f"      [AUDIT] Key: ...{key[-8:]} | Status: {response.status_code} | Time: {elapsed:.2f}s")
+
+                safe_print(
+                    f"      [AUDIT] Key: ...{key[-8:]} | Status: {response.status_code} | "
+                    f"Time: {elapsed:.2f}s"
+                )
 
                 if response.status_code == 200:
                     self.stats[key]["success"] += 1
                     return response.json()
-                
+
                 if response.status_code == 429:
                     self.stats[key]["429"] += 1
                     safe_print(f"      [Tiingo] 429 Too Many Requests for key ...{key[-8:]}")
-                    if self.switch_to_next_key():
+                    if len(self.api_keys) > 1 and rotated_in_round + 1 < len(self.api_keys):
+                        self.switch_to_next_key()
+                        rotated_in_round += 1
                         continue
-                    else:
-                        safe_print(f"      [Tiingo] All keys limited. Sleeping for {wait_time}s...")
-                        time.sleep(wait_time)
-                        wait_time *= 2 # Exponential backoff
-                        retries += 1
-                        continue
-                
-                if response.status_code == 403 or (response.status_code == 400 and "Invalid token" in response.text):
+                    safe_print(f"      [Tiingo] All keys limited. Sleeping for {wait_time}s...")
+                    time.sleep(wait_time)
+                    wait_time *= 2
+                    retries += 1
+                    rotated_in_round = 0
+                    if len(self.api_keys) > 1:
+                        self.switch_to_next_key()
+                    continue
+
+                if response.status_code == 403 or (
+                    response.status_code == 400 and "Invalid token" in response.text
+                ):
                     self.stats[key]["403"] += 1
-                    safe_print(f"      [Tiingo] 403 Invalid Token: ...{key[-8:]}. Marking as inactive.")
-                    # Remove from active list
+                    safe_print(
+                        f"      [Tiingo] 403 Invalid Token: ...{key[-8:]}. Marking as inactive."
+                    )
                     if key in self.api_keys:
                         self.api_keys.pop(self.current_key_idx)
                     if not self.api_keys:
                         safe_print("      [Tiingo] No valid API keys remaining!")
                         return None
                     self.current_key_idx %= len(self.api_keys)
+                    rotated_in_round = 0
                     continue
 
                 self.stats[key]["error"] += 1
@@ -145,20 +165,21 @@ class TiingoClient:
                 self.stats[key]["timeout"] += 1
                 safe_print(f"      [Tiingo] Read Timeout for key ...{key[-8:]}")
                 retries += 1
+                rotated_in_round = 0
                 time.sleep(5)
             except Exception as e:
                 self.stats[key]["error"] += 1
                 safe_print(f"      [Tiingo] Connection Error: {e}")
                 retries += 1
+                rotated_in_round = 0
                 time.sleep(5)
-        
+
         return None
 
     def print_audit_report(self):
-        """Print final summary of Tiingo API usage and health"""
-        safe_print("\n" + "="*50)
-        safe_print("📊 TIINGO TOKEN FINAL AUDIT REPORT")
-        safe_print("="*50)
+        safe_print("\n" + "=" * 50)
+        safe_print("TIINGO TOKEN FINAL AUDIT REPORT")
+        safe_print("=" * 50)
         for key, s in self.stats.items():
             avg_lat = sum(s["latencies"]) / len(s["latencies"]) if s["latencies"] else 0
             safe_print(f"Key ...{key[-8:]}:")
@@ -167,10 +188,11 @@ class TiingoClient:
             safe_print(f"  - [FAIL] 403 Invalid: {s['403']}")
             safe_print(f"  - [TIME] Timeouts: {s['timeout']}")
             safe_print(f"  - [AVG] Latency: {avg_lat:.2f}s")
-        safe_print("="*50 + "\n")
+        safe_print("=" * 50 + "\n")
 
-# Initialize Tiingo Client
+
 tiingo_client = TiingoClient(TIINGO_API_KEYS)
+
 
 def load_watchlist():
     try:
@@ -181,122 +203,348 @@ def load_watchlist():
             tickers = []
             if isinstance(data, list):
                 for category in data:
-                    for item in category.get('items', []):
-                        tickers.append(item['symbol'])
+                    for item in category.get("items", []):
+                        tickers.append(item["symbol"])
             elif isinstance(data, dict):
-                tickers = data.get('stocks', []) + data.get('etfs', []) + data.get('crypto', [])
-            
-            # Preserve order while removing duplicates
+                tickers = data.get("stocks", []) + data.get("etfs", []) + data.get("crypto", [])
+
             seen = set()
             return [x for x in tickers if not (x in seen or seen.add(x))]
     except Exception as e:
-        print(f"Error loading watchlist: {e}")
+        safe_print(f"Error loading watchlist: {e}")
         return ["SPY", "QQQ", "AAPL", "MSFT", "NVDA", "TSLA"]
 
-def fetch_via_tiingo(ticker, interval, period):
-    """Fallback / Complementary fetcher via Tiingo API with Key Rotation"""
-    if not TIINGO_API_KEYS:
+
+def fetch_via_binance(ticker, interval, start_dt=None):
+    """Fetch crypto OHLCV from Binance Vision public API (no key, US-IP accessible)."""
+    interval_map = {"1m": "1m", "5m": "5m", "1d": "1d"}
+    if "-" not in ticker or interval not in interval_map:
         return None
-    
+
+    symbol = ticker.upper().replace("-USD", "USDT")
+    url = "https://data-api.binance.vision/api/v3/klines"
+    default_days = {"1m": 7, "5m": 30, "1d": 1825}
+    max_pages = {"1m": 10, "5m": 10, "1d": 3}
+
+    now_utc = datetime.now(timezone.utc)
+    if start_dt is not None:
+        cursor_dt = start_dt - timedelta(days=2 if interval == "1d" else 1)
+        if cursor_dt.tzinfo is None:
+            cursor_dt = cursor_dt.replace(tzinfo=timezone.utc)
+        floor_dt = now_utc - timedelta(days=default_days[interval])
+        if interval in INTRADAY_INTERVALS and cursor_dt < floor_dt:
+            cursor_dt = floor_dt
+    else:
+        cursor_dt = now_utc - timedelta(days=default_days[interval])
+
+    start_ms = int(cursor_dt.timestamp() * 1000)
+    rows = []
+
+    try:
+        for _ in range(max_pages[interval]):
+            params = {
+                "symbol": symbol,
+                "interval": interval_map[interval],
+                "startTime": start_ms,
+                "limit": 1000,
+            }
+            resp = requests.get(url, params=params, timeout=15)
+            if resp.status_code != 200:
+                safe_print(f"    [Binance] {symbol} {interval} HTTP {resp.status_code}")
+                break
+            batch = resp.json()
+            if not batch or not isinstance(batch, list):
+                break
+            rows.extend(batch)
+            if len(batch) < 1000:
+                break
+            next_start = int(batch[-1][0]) + 1
+            if next_start <= start_ms:
+                break
+            start_ms = next_start
+            time.sleep(0.1)
+
+        if not rows:
+            return None
+
+        records = [
+            {
+                "Date": pd.to_datetime(int(r[0]), unit="ms", utc=True).tz_localize(None),
+                "Open": float(r[1]),
+                "High": float(r[2]),
+                "Low": float(r[3]),
+                "Close": float(r[4]),
+                "Volume": float(r[5]),
+            }
+            for r in rows
+        ]
+        df = pd.DataFrame(records).set_index("Date")
+        return df
+    except Exception as e:
+        safe_print(f"    [Binance] Error for {ticker} ({interval}): {e}")
+        return None
+
+
+def fetch_via_alpaca(ticker, interval, start_dt=None):
+    """Fetch US equity/ETF bars from Alpaca Market Data API (SIP feed, >15m delayed)."""
+    if not ALPACA_API_KEY or not ALPACA_SECRET_KEY or "-" in ticker:
+        return None
+
+    tf_map = {"1m": "1Min", "5m": "5Min", "1d": "1Day"}
+    if interval not in tf_map:
+        return None
+
+    default_days = {"1m": 7, "5m": 60, "1d": 1825}
+    now_utc = datetime.now(timezone.utc)
+    # Free Basic tier rejects SIP requests within the trailing 15 minutes.
+    end_utc = now_utc - timedelta(minutes=16)
+
+    if start_dt is not None:
+        start_utc = start_dt - timedelta(days=2)
+        if start_utc.tzinfo is None:
+            start_utc = start_utc.replace(tzinfo=timezone.utc)
+    else:
+        start_utc = now_utc - timedelta(days=default_days[interval])
+
+    if start_utc >= end_utc:
+        start_utc = end_utc - timedelta(days=1)
+
+    url = "https://data.alpaca.markets/v2/stocks/bars"
+    headers = {
+        "APCA-API-KEY-ID": ALPACA_API_KEY,
+        "APCA-API-SECRET-KEY": ALPACA_SECRET_KEY,
+    }
+    params = {
+        "symbols": ticker.upper(),
+        "timeframe": tf_map[interval],
+        "start": start_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "end": end_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "adjustment": "all",
+        "feed": ALPACA_DATA_FEED,
+        "limit": 10000,
+    }
+
+    all_bars = []
+    page_token = None
+    try:
+        for _ in range(10):
+            if page_token:
+                params["page_token"] = page_token
+            else:
+                params.pop("page_token", None)
+
+            data = None
+            for attempt in range(3):
+                resp = requests.get(url, headers=headers, params=params, timeout=20)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    break
+                if resp.status_code == 429 and attempt < 2:
+                    wait_s = 10 * (attempt + 1)
+                    safe_print(f"    [Alpaca] 429 for {ticker} ({interval}), sleeping {wait_s}s...")
+                    time.sleep(wait_s)
+                    continue
+                safe_print(f"    [Alpaca] {ticker} {interval} HTTP {resp.status_code}: {resp.text[:160]}")
+                return None
+
+            if not data:
+                break
+            bars = (data.get("bars") or {}).get(ticker.upper()) or []
+            all_bars.extend(bars)
+            page_token = data.get("next_page_token")
+            if not page_token:
+                break
+
+        if not all_bars:
+            return None
+
+        records = [
+            {
+                "Date": pd.to_datetime(b["t"], utc=True).tz_localize(None),
+                "Open": float(b["o"]),
+                "High": float(b["h"]),
+                "Low": float(b["l"]),
+                "Close": float(b["c"]),
+                "Volume": float(b["v"]),
+            }
+            for b in all_bars
+        ]
+        return pd.DataFrame(records).set_index("Date")
+    except Exception as e:
+        safe_print(f"    [Alpaca] Error for {ticker} ({interval}): {e}")
+        return None
+
+
+def fetch_via_tiingo(ticker, interval, period):
+    """Fallback fetcher via Tiingo API with bounded key rotation."""
+    if not tiingo_client.api_keys:
+        return None
+
     try:
         freq_map = {"1m": "1min", "5m": "5min", "1d": "1day", "1wk": "1week", "1mo": "1month"}
         if interval not in freq_map:
             return None
-        
+
         is_crypto = "-" in ticker
         tiingo_ticker = ticker.replace("-", "").lower() if is_crypto else ticker.upper()
-        
+
         if is_crypto:
             url = "https://api.tiingo.com/tiingo/crypto/prices"
-        elif interval == "1m":
+        elif interval in INTRADAY_INTERVALS:
             url = f"https://api.tiingo.com/iex/{tiingo_ticker}/prices"
         else:
             url = f"https://api.tiingo.com/tiingo/daily/{tiingo_ticker}/prices"
-        
-        days = 7 if interval == "1m" else 730
+
+        days = 7 if interval in INTRADAY_INTERVALS else 730
         start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
-        
+
         params = {
             "startDate": start_date,
-            "format": "json"
+            "format": "json",
         }
-        
-        # resampleFreq logic
+
         if is_crypto:
-            params["resampleFreq"] = freq_map.get(interval, "1day")
+            params["resampleFreq"] = freq_map[interval]
             params["tickers"] = tiingo_ticker
-        elif interval == "1m":
-            params["resampleFreq"] = freq_map.get(interval, "1min")
-        
+        elif interval in INTRADAY_INTERVALS:
+            params["resampleFreq"] = freq_map[interval]
+            params["columns"] = "open,high,low,close,volume"
+
         data = tiingo_client.request(url, params)
         if not data:
             return None
-        
+
         if is_crypto and isinstance(data, list) and len(data) > 0:
-            data = data[0].get('priceData', [])
-            
+            data = data[0].get("priceData", [])
+
         df = pd.DataFrame(data)
-        if df.empty: return None
-        
-        df['date'] = pd.to_datetime(df['date'])
-        df.set_index('date', inplace=True)
-        # Using a safer column capitalization that doesn't mess with PascalCase from mapping later
+        if df.empty:
+            return None
+
+        df["date"] = pd.to_datetime(df["date"], utc=True).dt.tz_localize(None)
+        df.set_index("date", inplace=True)
         df.columns = [str(c).lower() for c in df.columns]
-        
         return df
     except Exception as e:
-        print(f"    Tiingo error: {e}")
+        safe_print(f"    [Tiingo] Error: {e}")
         return None
 
-def standardize_df(df, ticker):
-    """Normalize columns and handle MultiIndex if present"""
+
+def standardize_df(df, ticker, interval="1d"):
+    """Normalize columns, handle MultiIndex, and enforce UTC-naive Date index."""
     if df is None or df.empty:
         return df
-        
-    # Handle yfinance 0.2.x MultiIndex (e.g. ('Close', 'AAPL'))
+
+    df = df.copy()
     if isinstance(df.columns, pd.MultiIndex):
-        # We expect (Metric, Ticker) - drop the Ticker level
         if ticker in df.columns.get_level_values(1):
             df = df.xs(ticker, level=1, axis=1)
         else:
-            # Fallback: flatten to the metric names
             df.columns = df.columns.get_level_values(0)
-            
-    # Standardize column casing and names
+
     mapping = {
-        'adjclose': 'AdjClose',
-        'adjhigh': 'AdjHigh',
-        'adjlow': 'AdjLow',
-        'adjopen': 'AdjOpen',
-        'adjvolume': 'AdjVolume',
-        'adj close': 'AdjClose',
-        'adj high': 'AdjHigh',
-        'adj low': 'AdjLow',
-        'adj open': 'AdjOpen',
-        'adj volume': 'AdjVolume'
+        "adjclose": "AdjClose",
+        "adjhigh": "AdjHigh",
+        "adjlow": "AdjLow",
+        "adjopen": "AdjOpen",
+        "adjvolume": "AdjVolume",
+        "adj close": "AdjClose",
+        "adj high": "AdjHigh",
+        "adj low": "AdjLow",
+        "adj open": "AdjOpen",
+        "adj volume": "AdjVolume",
     }
-    # First convert all to lowercase for case-insensitive matching
-    orig_cols = {c.lower(): c for c in df.columns}
+    orig_cols = {str(c).strip().lower(): c for c in df.columns}
     rename_cols = {}
     for lower_name, target in mapping.items():
         if lower_name in orig_cols:
             rename_cols[orig_cols[lower_name]] = target
-            
-    # Also capitalize standard OHLCV
-    for lower_name in ['open', 'high', 'low', 'close', 'volume']:
+    for lower_name in ["open", "high", "low", "close", "volume"]:
         if lower_name in orig_cols:
             rename_cols[orig_cols[lower_name]] = lower_name.capitalize()
 
     df = df.rename(columns=rename_cols)
-    
-    # Clean up (no duplicates, sorted index, no NaNs in OHLC)
-    if 'Open' in df.columns:
-        df = df.dropna(subset=['Open', 'High', 'Low', 'Close'], how='any')
-    
-    df = df[~df.index.duplicated(keep='last')]
+
+    # Keep only canonical columns plus AdjClose if available.
+    keep_cols = [c for c in ["AdjClose"] + CANONICAL_COLS if c in df.columns]
+    df = df[keep_cols].copy()
+
+    if "Volume" not in df.columns:
+        df["Volume"] = 0.0
+
+    for col in CANONICAL_COLS:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+    if "AdjClose" in df.columns:
+        df["AdjClose"] = pd.to_numeric(df["AdjClose"], errors="coerce")
+
+    df = df.dropna(subset=["Open", "High", "Low", "Close"], how="any")
+    df["Volume"] = df["Volume"].fillna(0.0)
+
+    idx = pd.to_datetime(df.index, errors="coerce", utc=True)
+    valid_mask = ~idx.isna()
+    df = df.loc[valid_mask].copy()
+    idx = idx[valid_mask].tz_localize(None)
+    if interval not in INTRADAY_INTERVALS:
+        idx = idx.normalize()
+    df.index = idx
+    df.index.name = "Date"
+
+    df = df[~df.index.duplicated(keep="last")]
     df = df.sort_index()
-    
     return df
+
+
+def load_existing_csv(filename, interval):
+    """Load and standardize an existing CSV for incremental merging."""
+    if not os.path.exists(filename):
+        return None
+    try:
+        raw = pd.read_csv(filename)
+        if raw.empty:
+            return None
+        col_map = {str(c).strip().lower(): c for c in raw.columns}
+        date_col = None
+        for key in ("date", "datetime", "dt", "timestamp", "unnamed: 0"):
+            if key in col_map:
+                date_col = col_map[key]
+                break
+        if date_col is None:
+            date_col = raw.columns[0]
+        raw = raw.set_index(date_col)
+        return standardize_df(raw, "", interval=interval)
+    except Exception as e:
+        safe_print(f"    [Merge] Could not read existing {filename}: {e}")
+        return None
+
+
+def merge_incremental_df(existing_df, new_df, interval):
+    """Merge existing and newly fetched bars idempotently with optional retention."""
+    frames = [f for f in (existing_df, new_df) if f is not None and not f.empty]
+    if not frames:
+        return pd.DataFrame()
+    merged = pd.concat(frames, axis=0)
+    merged = merged[~merged.index.duplicated(keep="last")]
+    merged = merged.sort_index()
+    merged.index.name = "Date"
+
+    # Prefer rows that carry AdjClose column intact when present; enforce canonical order.
+    cols = [c for c in ["AdjClose"] + CANONICAL_COLS if c in merged.columns]
+    merged = merged[cols]
+
+    keep_days = RETENTION_DAYS.get(interval)
+    if keep_days is not None and not merged.empty:
+        cutoff = merged.index.max() - timedelta(days=keep_days)
+        merged = merged.loc[merged.index >= cutoff]
+
+    return merged
+
+
+def write_csv_atomic(df, filename):
+    """Write CSV atomically via a temporary file and os.replace()."""
+    tmp_path = f"{filename}.tmp"
+    df.to_csv(tmp_path)
+    os.replace(tmp_path, filename)
 
 
 def resample_ohlcv(df, rule):
@@ -309,21 +557,45 @@ def resample_ohlcv(df, rule):
         "High": "max",
         "Low": "min",
         "Close": "last",
-        "Volume": "sum"
+        "Volume": "sum",
     }
+    if "AdjClose" in df.columns:
+        agg_map["AdjClose"] = "last"
     available = {k: v for k, v in agg_map.items() if k in df.columns}
     if not available:
         return df
 
-    return df.resample(rule).agg(available).dropna(how="any")
+    if rule == "W-MON":
+        resampled = df.resample("W-MON", label="left", closed="left").agg(available)
+    elif rule == "MS":
+        resampled = df.resample("MS").agg(available)
+    else:
+        resampled = df.resample(rule).agg(available)
+    resampled = resampled.dropna(subset=["Open", "High", "Low", "Close"], how="any")
+    resampled.index = pd.to_datetime(resampled.index, utc=True).tz_localize(None).normalize()
+    resampled.index.name = "Date"
+    return resampled
+
+
+def _normalize_period_index(df, interval):
+    """Snap existing weekly/monthly indices to period start to avoid duplicate bars."""
+    if df is None or df.empty:
+        return df
+    out = df.copy()
+    idx = pd.to_datetime(out.index, utc=True).tz_localize(None).normalize()
+    if interval == "1wk":
+        idx = idx - pd.to_timedelta(idx.weekday, unit="D")
+    elif interval == "1mo":
+        idx = idx.to_period("M").to_timestamp()
+    out.index = idx
+    out.index.name = "Date"
+    out = out[~out.index.duplicated(keep="last")].sort_index()
+    return out
 
 
 def ensure_interval_granularity(df, ticker, interval):
     """Detect and fix wrong bar granularity (e.g. daily bars saved as weekly/monthly)."""
-    if df is None or df.empty or interval not in {"1wk", "1mo"}:
-        return df
-
-    if len(df.index) < 3:
+    if df is None or df.empty or interval not in {"1wk", "1mo"} or len(df.index) < 3:
         return df
 
     idx = pd.to_datetime(df.index).sort_values()
@@ -336,126 +608,192 @@ def ensure_interval_granularity(df, ticker, interval):
     if median_gap_days >= min_expected:
         return df
 
-    rule = "W-FRI" if interval == "1wk" else "ME"
+    rule = "W-MON" if interval == "1wk" else "MS"
     safe_print(
         f"    [Granularity Fix] {ticker} {interval} median gap {median_gap_days:.2f}d "
         f"is too small. Resampling with {rule}."
     )
     return resample_ohlcv(df, rule)
 
+
 def validate_data(df, ticker, interval):
-    """Basic sanity check for fetched data"""
+    """Basic sanity check for fetched data."""
     if df is None or df.empty:
-        print(f"    [Validation] Empty data for {ticker}")
+        safe_print(f"    [Validation] Empty data for {ticker} ({interval})")
         return False
-        
-    # Check if we have too many columns (sign of MultiIndex failure)
+
     if len(df.columns) > 15:
-        print(f"    [Validation] Too many columns ({len(df.columns)}) for {ticker}")
+        safe_print(f"    [Validation] Too many columns ({len(df.columns)}) for {ticker}")
         return False
-        
-    # Check for zeros in OHLC (major tickers shouldn't be zero)
-    if all(c in df.columns for c in ['Open', 'Close']):
-        zero_rows = (df[['Open', 'Close']] == 0).any(axis=1).sum()
-        if zero_rows > len(df) * 0.2: # More than 20% zeros is suspicious
-            print(f"    [Validation] High zero-count ({zero_rows}/{len(df)}) for {ticker}")
-            # We don't fail here yet because some small stocks might have it, but it's logged
-            
+
+    if all(c in df.columns for c in ["Open", "Close"]):
+        zero_rows = (df[["Open", "Close"]] == 0).any(axis=1).sum()
+        if zero_rows > len(df) * 0.2:
+            safe_print(f"    [Validation] High zero-count ({zero_rows}/{len(df)}) for {ticker}")
+
     return True
+
+
+def _fetch_from_yfinance(ticker, interval, period):
+    try:
+        df = yf.download(
+            ticker,
+            period=period,
+            interval=interval,
+            progress=False,
+            auto_adjust=False,
+        )
+        if df is None or df.empty:
+            return None
+        return df
+    except Exception as e:
+        safe_print(f"    [yfinance] Exception for {ticker} ({interval}): {e}")
+        return None
+
+
+def update_resampled_timeframes(ticker, daily_df, replace_existing=False):
+    """Derive 1wk and 1mo locally from merged 1d bars while preserving deeper history."""
+    if daily_df is None or daily_df.empty:
+        return
+
+    for tf, rule in (("1wk", "W-MON"), ("1mo", "MS")):
+        target_path = os.path.join(DATA_DIR, f"{ticker}_{tf}.csv")
+        existing = None if replace_existing else _normalize_period_index(load_existing_csv(target_path, tf), tf)
+        derived = resample_ohlcv(daily_df, rule)
+        if derived is None or derived.empty:
+            continue
+        derived = standardize_df(derived, ticker, interval=tf)
+        derived = _normalize_period_index(derived, tf)
+        merged = merge_incremental_df(existing, derived, tf)
+        merged = ensure_interval_granularity(merged, ticker, tf)
+        if validate_data(merged, ticker, tf):
+            write_csv_atomic(merged, target_path)
+            safe_print(f"  Resampled {len(merged)} rows to {target_path}")
+
 
 def fetch_data(ticker, interval, period, force=False):
     safe_print(f"Fetching {ticker} ({interval})...")
     filename = os.path.join(DATA_DIR, f"{ticker}_{interval}.csv")
-    
-    # Check if we need to fetch
+
     if not force and os.path.exists(filename):
         mod_time = datetime.fromtimestamp(os.path.getmtime(filename))
         if datetime.now() - mod_time < timedelta(hours=4):
-            print(f"  Skipping {ticker} ({interval}) - updated within 4 hours.")
+            safe_print(f"  Skipping {ticker} ({interval}) - updated within 4 hours.")
             return True
-            
+
+    existing_df = load_existing_csv(filename, interval)
+    start_dt = existing_df.index.max().to_pydatetime() if existing_df is not None and not existing_df.empty else None
+    is_crypto = "-" in ticker
+
     try:
-        # Avoid rate limits
-        time.sleep(0.5)
-        
-        target_interval = interval
-        if interval in ["3mo", "1y"]:
-            target_interval = "1mo"
-            
-        # 1. Fetching Logic
-        if interval == "1m":
-            df = fetch_via_tiingo(ticker, interval, period)
+        time.sleep(0.3)
+        df = None
+        source = ""
+
+        if is_crypto:
+            df = fetch_via_binance(ticker, interval, start_dt=start_dt)
             if df is not None and not df.empty:
-                print("    Used Tiingo for 1m data.")
-            else:
-                df = yf.download(ticker, period=period, interval=interval, progress=False, auto_adjust=False)
+                source = "Binance Vision"
+            if df is None or df.empty:
+                df = fetch_via_tiingo(ticker, interval, period)
+                if df is not None and not df.empty:
+                    source = "Tiingo"
+            if df is None or df.empty:
+                df = _fetch_from_yfinance(ticker, interval, period)
+                if df is not None and not df.empty:
+                    source = "yfinance"
         else:
-            # For Daily/Weekly/Monthly: try yfinance first
-            df = None
-            try:
-                # Use auto_adjust=False to get consistent Close vs Adj Close
-                df = yf.download(ticker, period=period, interval=target_interval, progress=False, auto_adjust=False)
-                if df is None or df.empty or len(df) < 1:
-                     print(f"    yfinance returned empty for {ticker} ({interval}).")
-                     df = None # trigger fallback
-            except Exception as e:
-                print(f"    yfinance raised exception for {ticker}: {e}.")
-                df = None
-                
-            if df is None:
-                print(f"    Falling back to Tiingo for {ticker} ({interval})...")
-                df = fetch_via_tiingo(ticker, target_interval, period)
-        
-        # 2. Standardize and Validate
-        df = standardize_df(df, ticker)
-        df = ensure_interval_granularity(df, ticker, interval)
-        
-        if not validate_data(df, ticker, interval):
-            print(f"  Validation failed for {ticker}")
+            df = fetch_via_alpaca(ticker, interval, start_dt=start_dt)
+            if df is not None and not df.empty:
+                source = f"Alpaca ({ALPACA_DATA_FEED})"
+
+            if df is None or df.empty:
+                yf_period = period
+                if interval == "1d" and existing_df is not None and len(existing_df) >= 50:
+                    age_days = (datetime.now(timezone.utc).replace(tzinfo=None) - start_dt).days
+                    if age_days <= 14:
+                        yf_period = "1mo"
+                df = _fetch_from_yfinance(ticker, interval, yf_period)
+                if df is not None and not df.empty:
+                    source = f"yfinance ({yf_period})"
+
+            if df is None or df.empty:
+                df = fetch_via_tiingo(ticker, interval, period)
+                if df is not None and not df.empty:
+                    source = "Tiingo"
+
+        if df is None or df.empty:
+            if existing_df is not None and not existing_df.empty:
+                safe_print(f"  No new rows for {ticker} ({interval}); keeping {len(existing_df)} existing rows.")
+                return True
+            safe_print(f"  Failed to fetch {ticker} ({interval}) from all sources.")
             return False
-            
-        # 3. Post-process for resampled intervals
-        if interval == "3mo":
-            df = resample_ohlcv(df, "3ME")
-        elif interval == "1y":
-            df = resample_ohlcv(df, "YE")
-        
-        # 4. Save
-        df.to_csv(filename)
-        print(f"  Successfully updated {len(df)} rows to {filename}")
+
+        new_df = standardize_df(df, ticker, interval=interval)
+        replaced_legacy = False
+
+        if is_crypto and source == "Binance Vision" and existing_df is not None and not existing_df.empty:
+            zero_vol_ratio = float((existing_df["Volume"] == 0).mean()) if interval in INTRADAY_INTERVALS else 0.0
+            old_vol_med = float(existing_df["Volume"].median())
+            new_vol_med = float(new_df["Volume"].median())
+            scale_cliff = old_vol_med > max(new_vol_med, 1e-9) * 100
+            if zero_vol_ratio > 0.2 or scale_cliff:
+                safe_print(
+                    f"    [Binance] Replacing incompatible legacy yfinance history for {ticker} ({interval}) "
+                    f"(zero_vol_ratio={zero_vol_ratio:.2f}, old_vol_med={old_vol_med:.2f}, new_vol_med={new_vol_med:.2f})"
+                )
+                full_df = fetch_via_binance(ticker, interval, start_dt=None)
+                if full_df is not None and not full_df.empty:
+                    new_df = standardize_df(full_df, ticker, interval=interval)
+                existing_df = None
+                replaced_legacy = True
+
+        merged_df = merge_incremental_df(existing_df, new_df, interval)
+        merged_df = ensure_interval_granularity(merged_df, ticker, interval)
+
+        if not validate_data(merged_df, ticker, interval):
+            safe_print(f"  Validation failed for {ticker} ({interval})")
+            return False
+
+        write_csv_atomic(merged_df, filename)
+        safe_print(
+            f"  [{source}] Merged {len(new_df)} new -> {len(merged_df)} total rows in {filename}"
+        )
+
+        if interval == "1d":
+            update_resampled_timeframes(ticker, merged_df, replace_existing=replaced_legacy)
+
         return True
     except Exception as e:
-        print(f"  Error fetching {ticker}: {e}")
+        safe_print(f"  Error fetching {ticker} ({interval}): {e}")
         return False
 
+
 def fetch_market_info(tickers):
-    """Fetch metadata like floatShares for each ticker"""
+    """Fetch metadata like floatShares for each ticker."""
     safe_print(f"\nFetching market info for {len(tickers)} tickers...")
     market_info = {}
-    
-    # Load existing to avoid redundant calls
+
     if os.path.exists(MARKET_INFO_PATH):
         try:
             with open(MARKET_INFO_PATH, "r", encoding="utf-8") as f:
                 market_info = json.load(f)
-        except: pass
+        except Exception:
+            pass
 
     for ticker in tickers:
-        # Crypto: use hardcoded fallback or attempt to skip yf.info which is expensive
         if "-" in ticker:
             market_info[ticker] = {"floatShares": None, "type": "crypto"}
             continue
-            
-        # Only fetch if missing or older than 7 days
-        # (floatShares doesn't change daily)
+
         if ticker in market_info and "last_update" in market_info[ticker]:
             last_upd = datetime.strptime(market_info[ticker]["last_update"], "%Y-%m-%d")
             if (datetime.now() - last_upd).days < 7:
-                print(f"  Skipping market info for {ticker} (Recent Enough)")
+                safe_print(f"  Skipping market info for {ticker} (Recent Enough)")
                 continue
 
         try:
-            print(f"  Fetching info for {ticker}...")
+            safe_print(f"  Fetching info for {ticker}...")
             t = yf.Ticker(ticker)
             info = t.info
             market_info[ticker] = {
@@ -463,55 +801,59 @@ def fetch_market_info(tickers):
                 "totalShares": info.get("sharesOutstanding"),
                 "shortName": info.get("shortName"),
                 "type": "stock",
-                "last_update": datetime.now().strftime("%Y-%m-%d")
+                "last_update": datetime.now().strftime("%Y-%m-%d"),
             }
-            time.sleep(0.5) # Anti-rate limit
+            time.sleep(0.5)
         except Exception as e:
-            print(f"  Error fetching info for {ticker}: {e}")
+            safe_print(f"  Error fetching info for {ticker}: {e}")
             if ticker not in market_info:
-                market_info[ticker] = {"floatShares": None, "last_update": datetime.now().strftime("%Y-%m-%d")}
+                market_info[ticker] = {
+                    "floatShares": None,
+                    "last_update": datetime.now().strftime("%Y-%m-%d"),
+                }
 
-    with open(MARKET_INFO_PATH, "w", encoding="utf-8") as f:
+    tmp_path = f"{MARKET_INFO_PATH}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(market_info, f, indent=2)
-    print(f"  Market info saved to {MARKET_INFO_PATH}")
+    os.replace(tmp_path, MARKET_INFO_PATH)
+    safe_print(f"  Market info saved to {MARKET_INFO_PATH}")
+
 
 def main():
     watchlist = load_watchlist()
+    if not ALPACA_API_KEY or not ALPACA_SECRET_KEY:
+        safe_print(
+            "Info: ALPACA_API_KEY/ALPACA_SECRET_KEY not set. "
+            "Alpaca SIP source skipped; falling back to yfinance/Tiingo."
+        )
     if not TIINGO_API_KEYS:
         safe_print("Warning: TIINGO_API_KEY is empty. Tiingo fallback will be unavailable.")
-    
-    # 2. Command line arguments
-    import sys
+
     args = sys.argv[1:]
     force_all = "--force" in args
     if os.getenv("GITHUB_ACTIONS", "").lower() == "true" and "--no-force" not in args:
-        # In CI checkout, file mtime is fresh and can cause false "updated within 4 hours" skips.
         force_all = True
-    
-    # Filter tickers if --tickers provided
+
     if "--tickers" in args:
         idx = args.index("--tickers")
         if idx + 1 < len(args):
-            raw = args[idx+1].split(",")
+            raw = args[idx + 1].split(",")
             tickers = [t.strip().upper() for t in raw if t.strip()]
             safe_print(f"Targeted Fetch: {tickers}")
         else:
             tickers = watchlist
     else:
         tickers = watchlist
-        
-    print(f"Total tickers to process: {len(tickers)}")
-    
+
+    safe_print(f"Total tickers to process: {len(tickers)}")
+
     stats = {"success": 0, "failed": 0}
-    
-    # 3. Fetch market info (Metadata)
+
     if "--skip-info" not in args:
         fetch_market_info(tickers)
     else:
         safe_print("Skipping market info fetch as requested.")
-    
-    # 4. Fetch OCHLV data
-    
+
     for ticker in tickers:
         for interval, period in TIMEFRAMES:
             success = fetch_data(ticker, interval, period, force=force_all)
@@ -519,13 +861,11 @@ def main():
                 stats["success"] += 1
             else:
                 stats["failed"] += 1
-            
-            # Add delay to avoid aggressive calling
-            time.sleep(1)
-                
-    # 5. Final Report
+            time.sleep(0.5)
+
     tiingo_client.print_audit_report()
-    print(f"\nFetch complete! Success: {stats['success']} | Failed: {stats['failed']}")
+    safe_print(f"\nFetch complete! Success: {stats['success']} | Failed: {stats['failed']}")
+
 
 if __name__ == "__main__":
     main()

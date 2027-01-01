@@ -23,6 +23,7 @@ SIGNALS_DIR = os.path.join(DATA_DIR, "analysis")
 os.makedirs(SIGNALS_DIR, exist_ok=True)
 MIN_BARS_RECOMMENDED = {
     "1m": 120,
+    "5m": 100,
     "1d": 50,
     "1wk": 20,
     "1mo": 8,
@@ -467,7 +468,7 @@ def main():
     print(f"Found {len(csv_files)} data files to analyze in {DATA_DIR}.")
     
     # Filter out files that might have been created by accident or are not target timeframe data
-    target_intervals = {"1m", "1d", "1wk", "1mo"}
+    target_intervals = {"1m", "5m", "1d", "1wk", "1mo"}
     valid_files = []
     for f in csv_files:
         name = os.path.basename(f).replace(".csv", "")

@@ -551,8 +551,11 @@ function parseCSV(text) {
   if (!text || !text.trim()) return [];
   const lines = text.trim().split('\n');
   if (lines.length < 2) return [];
-  const headers = lines[0].toLowerCase().split(',');
-  const dtIdx = headers.indexOf('dt') !== -1 ? headers.indexOf('dt') : headers.indexOf('date');
+  const headers = lines[0].toLowerCase().split(',').map(h => h.trim());
+  const dtIdx = ['dt', 'date', 'datetime', 'timestamp']
+    .map(k => headers.indexOf(k))
+    .find(i => i !== -1) ?? -1;
+  if (dtIdx === -1) return [];
   const oIdx  = headers.indexOf('open');
   const hIdx  = headers.indexOf('high');
   const lIdx  = headers.indexOf('low');

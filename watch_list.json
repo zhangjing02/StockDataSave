@@ -4,10 +4,13 @@
     "PLTR", "SMCI", "ARM", "ORCL", "ASML", "TSM", "AVGO", "MU",
     "RKLB", "COIN", "NFLX", "DIS", "RIVN", "BABA", "NIO", "XPEV",
     "BA", "DAL", "OXY", "ADBE", "NVO", "IBKR", "PDD", "BILI",
-    "FCX", "INTC", "QCOM"
+    "FCX", "INTC", "QCOM", "NBIS", "CRWV", "SATS", "SMR", "OKLO",
+    "HBM", "SCCO", "BZFD", "BYND", "LULU", "DPZ", "LLY", "LEGN",
+    "HUYA", "DOYU", "TAL", "ZH", "LI", "FFIE"
   ],
   "etfs": [
-    "SPY", "QQQ", "IWM", "SMH", "ARKK", "SOXS", "UVXY", "KWEB"
+    "SPY", "QQQ", "IWM", "SMH", "ARKK", "SOXS", "UVXY", "KWEB",
+    "IGV", "ARKG", "ARKQ"
   ],
   "crypto": [
     "BTC-USD", "ETH-USD", "BNB-USD", "SOL-USD", "XRP-USD",
