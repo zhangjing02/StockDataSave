@@ -24,6 +24,7 @@
     flowType: 'all',
     lastLoadedSym: '',
     lastOverviewTs: 0,
+    detailReqSeq: 0,
   };
 
   function esc(s) {
@@ -93,8 +94,19 @@
     const tab = typeof document !== 'undefined' ? document.getElementById('tabOptions') : null;
     if (tab && tab.style.display !== 'none' && runtime.symbol !== runtime.lastLoadedSym) {
       runtime.chainExp = 'ALL';
-      loadSymbolDetails(runtime.symbol);
+      refreshSymbolView(runtime.symbol);
     }
+  }
+
+  async function refreshSymbolView(sym) {
+    if (!sym) return;
+    const mySeq = ++runtime.detailReqSeq;
+    runtime.loading = true;
+    renderPage();
+    await loadSymbolDetails(sym, mySeq);
+    if (mySeq !== runtime.detailReqSeq) return;
+    runtime.loading = false;
+    renderPage();
   }
 
   function ensureSymbolSynced(sym) {
@@ -148,8 +160,9 @@
     }
   }
 
-  async function loadSymbolDetails(sym) {
+  async function loadSymbolDetails(sym, reqSeq) {
     if (!sym) return;
+    const seq = typeof reqSeq === 'number' ? reqSeq : ++runtime.detailReqSeq;
     runtime.lastLoadedSym = sym;
     const [sumRes, chainRes, pitRes, panelRes] = await Promise.all([
       apiGet(`/api/v1/options/summary?symbol=${encodeURIComponent(sym)}`),
@@ -157,6 +170,7 @@
       apiGet(`/api/v1/fundamentals/pit?symbol=${encodeURIComponent(sym)}`),
       apiGet(`/api/v1/features/panel?symbol=${encodeURIComponent(sym)}&start=2025-01-01&limit=10`),
     ]);
+    if (seq !== runtime.detailReqSeq) return;
     runtime.optSummary = sumRes ? sumRes.latest : ((runtime.optOverview && runtime.optOverview.symbols) ? runtime.optOverview.symbols[sym] : null);
     runtime.optChain = chainRes || null;
     runtime.pitData = pitRes || null;
@@ -165,15 +179,17 @@
 
   async function selectOptionSymbol(sym) {
     if (!sym) return;
-    runtime.symbol = sym.toUpperCase();
-    runtime.lastUsSymbol = runtime.symbol;
+    const target = sym.toUpperCase();
+    runtime.symbol = target;
+    runtime.lastUsSymbol = target;
     runtime.nonOptionNotice = '';
     runtime.chainExp = 'ALL';
-    runtime.loading = true;
-    renderPage();
-    await loadSymbolDetails(runtime.symbol);
-    runtime.loading = false;
-    renderPage();
+    if (typeof root.onSelectSymbol === 'function' && String(root.currentSymbol || '').toUpperCase() !== target) {
+      runtime.lastLoadedSym = '';
+      root.onSelectSymbol(target);
+      return;
+    }
+    await refreshSymbolView(target);
   }
 
   async function toggleFlowDirectional(checked) {
@@ -293,12 +309,22 @@
     });
 
     const markers = [];
-    if (spot >= minS && spot <= maxS) {
-      markers.push(`<line x1="${xOf(spot).toFixed(1)}" y1="${padT}" x2="${xOf(spot).toFixed(1)}" y2="${padT + plotH}" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="4,3" /><text x="${xOf(spot).toFixed(1)}" y="${padT - 8}" fill="#38bdf8" font-size="10" text-anchor="middle">现价 ${spot.toFixed(1)}</text>`);
-    }
+    const hasSpot = spot >= minS && spot <= maxS;
     const mp = summary && summary.max_pain != null ? Number(summary.max_pain) : null;
-    if (mp !== null && mp >= minS && mp <= maxS) {
-      markers.push(`<line x1="${xOf(mp).toFixed(1)}" y1="${padT}" x2="${xOf(mp).toFixed(1)}" y2="${padT + plotH}" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="2,2" /><text x="${xOf(mp).toFixed(1)}" y="${padT + 10}" fill="#fbbf24" font-size="9.5" text-anchor="middle">MP ${mp}</text>`);
+    const hasMp = mp !== null && mp >= minS && mp <= maxS;
+    const closeLabels = hasSpot && hasMp && Math.abs(xOf(mp) - xOf(spot)) < 68;
+    if (hasSpot) {
+      const sx = xOf(spot);
+      const sAnchor = closeLabels ? (sx <= xOf(mp) ? 'end' : 'start') : 'middle';
+      const sxText = closeLabels ? (sx <= xOf(mp) ? sx - 4 : sx + 4) : sx;
+      markers.push(`<line x1="${sx.toFixed(1)}" y1="${padT}" x2="${sx.toFixed(1)}" y2="${padT + plotH}" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="4,3" /><text x="${sxText.toFixed(1)}" y="${padT - 8}" fill="#38bdf8" font-size="10" text-anchor="${sAnchor}">现价 ${spot.toFixed(1)}</text>`);
+    }
+    if (hasMp) {
+      const mx = xOf(mp);
+      const mAnchor = closeLabels ? (mx < xOf(spot) ? 'end' : 'start') : 'middle';
+      const mxText = closeLabels ? (mx < xOf(spot) ? mx - 4 : mx + 4) : mx;
+      const myText = closeLabels ? padT + 14 : padT - 8;
+      markers.push(`<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${padT + plotH}" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="2,2" /><text x="${mxText.toFixed(1)}" y="${myText}" fill="#fbbf24" font-size="9.5" text-anchor="${mAnchor}">MP ${mp}</text>`);
     }
 
     const tickStep = Math.max(1, Math.ceil(list.length / 8));

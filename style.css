@@ -2560,7 +2560,10 @@ input:checked + .sl-slider:before { transform: translateX(16px); background-colo
 }
 .om-kpi-grid.six { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .om-kpi-grid.five { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
-.om-kpi-grid.four { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
+.om-kpi-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 960px) {
+  .om-kpi-grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .om-kpi {
   background: rgba(255, 255, 255, 0.035);
   border: 1px solid rgba(255, 255, 255, 0.07);
