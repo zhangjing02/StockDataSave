@@ -1,0 +1,823 @@
+{
+  "version": 3,
+  "generated_at": "2027-01-01T14:54:28Z",
+  "scan_date": "2027-01-01",
+  "total_symbols": 76,
+  "total_zs_pivots": 1084,
+  "baseline": {
+    "fwd5_up_rate": 48.5,
+    "fwd5_avg_ret": 0.34,
+    "fwd10_up_rate": 48.5,
+    "fwd10_avg_ret": 0.67,
+    "by_trend_5d": {
+      "bull": 49.4,
+      "sideways": 48.8,
+      "bear": 47.5
+    },
+    "by_trend_10d": {
+      "bull": 48.9,
+      "sideways": 48.4,
+      "bear": 48.1
+    }
+  },
+  "v1b_baseline": {
+    "id": "v1_new_6k",
+    "label": "V1b·基准6K",
+    "short_tag": "基准",
+    "name": "V1b 标准新笔基准 (6K)",
+    "description": "V3 共享的几何底座（含包含处理、最小6K新笔）直接成笔确认信号，作为统一对比基线。",
+    "source": "czsc/py/analyze.py (V1b baseline)",
+    "buy_count": 7931,
+    "sell_count": 7755,
+    "avg_lag_bars": 1.24,
+    "bi_break_rate": 47.5,
+    "fwd5_up_rate": 48.9,
+    "fwd5_edge": 0.4,
+    "fwd5_avg_ret": 0.25,
+    "fwd10_up_rate": 48.2,
+    "fwd10_edge": -0.3,
+    "fwd10_avg_ret": 0.29,
+    "trades": 4084,
+    "win_rate": 56.0,
+    "avg_trade_ret": 0.36,
+    "profit_factor": 1.07,
+    "median_cagr": -2.91,
+    "median_mdd": -57.37,
+    "median_sharpe": 0.13,
+    "regimes": {
+      "bull": {
+        "n": 2471,
+        "fwd5_up_rate": 48.3,
+        "fwd5_edge": -1.1,
+        "fwd5_avg_ret": 0.31,
+        "fwd10_up_rate": 48.2,
+        "fwd10_edge": -0.7
+      },
+      "sideways": {
+        "n": 1306,
+        "fwd5_up_rate": 46.4,
+        "fwd5_edge": -2.4,
+        "fwd5_avg_ret": -0.25,
+        "fwd10_up_rate": 44.4,
+        "fwd10_edge": -4.0
+      },
+      "bear": {
+        "n": 4132,
+        "fwd5_up_rate": 50.0,
+        "fwd5_edge": 2.5,
+        "fwd5_avg_ret": 0.38,
+        "fwd10_up_rate": 49.5,
+        "fwd10_edge": 1.4
+      }
+    },
+    "per_symbol": {
+      "AAPL": {
+        "buys": 97,
+        "sells": 115,
+        "avg_lag": 1.22,
+        "break_rate": 49.1,
+        "cagr": 3.17,
+        "mdd": -23.9,
+        "sharpe": 0.26,
+        "win_rate": 53.7
+      },
+      "MSFT": {
+        "buys": 93,
+        "sells": 116,
+        "avg_lag": 1.15,
+        "break_rate": 54.5,
+        "cagr": 0.85,
+        "mdd": -29.24,
+        "sharpe": 0.14,
+        "win_rate": 51.1
+      },
+      "NVDA": {
+        "buys": 87,
+        "sells": 113,
+        "avg_lag": 1.22,
+        "break_rate": 42.5,
+        "cagr": 16.41,
+        "mdd": -46.29,
+        "sharpe": 0.58,
+        "win_rate": 64.9
+      },
+      "TSLA": {
+        "buys": 104,
+        "sells": 111,
+        "avg_lag": 1.15,
+        "break_rate": 46.0,
+        "cagr": 0.35,
+        "mdd": -72.9,
+        "sharpe": 0.22,
+        "win_rate": 54.4
+      },
+      "GOOG": {
+        "buys": 110,
+        "sells": 109,
+        "avg_lag": 1.17,
+        "break_rate": 47.0,
+        "cagr": 6.45,
+        "mdd": -46.31,
+        "sharpe": 0.38,
+        "win_rate": 67.2
+      },
+      "600570.SS": {
+        "buys": 117,
+        "sells": 76,
+        "avg_lag": 1.28,
+        "break_rate": 48.2,
+        "cagr": -13.22,
+        "mdd": -71.56,
+        "sharpe": -0.25,
+        "win_rate": 58.8
+      },
+      "600111.SS": {
+        "buys": 106,
+        "sells": 83,
+        "avg_lag": 1.3,
+        "break_rate": 45.5,
+        "cagr": 1.37,
+        "mdd": -52.65,
+        "sharpe": 0.2,
+        "win_rate": 58.8
+      },
+      "BTC-USD": {
+        "buys": 124,
+        "sells": 133,
+        "avg_lag": 1.5,
+        "break_rate": 47.9,
+        "cagr": -3.71,
+        "mdd": -67.15,
+        "sharpe": 0.08,
+        "win_rate": 54.5
+      }
+    }
+  },
+  "methods": [
+    {
+      "id": "v3a_bs1",
+      "label": "V3a·中枢一买卖",
+      "short_tag": "一买",
+      "name": "V3a 中枢一买卖 (V221126)",
+      "description": "在 5~21 笔奇数序列中定位创新低/新高且价差力度与成交量/笔长背驰的一类买卖点。",
+      "source": "cxt_first_buy_V221126 + cxt_first_sell_V221126",
+      "buy_count": 1160,
+      "sell_count": 1014,
+      "avg_lag_bars": 1.23,
+      "bi_break_rate": 48.2,
+      "fwd5_up_rate": 48.3,
+      "fwd5_edge": -0.2,
+      "fwd5_avg_ret": 0.29,
+      "fwd10_up_rate": 48.9,
+      "fwd10_edge": 0.4,
+      "fwd10_avg_ret": 0.31,
+      "trades": 196,
+      "win_rate": 73.5,
+      "avg_trade_ret": 24.35,
+      "profit_factor": 4.7,
+      "median_cagr": 4.42,
+      "median_mdd": -48.31,
+      "median_sharpe": 0.32,
+      "regimes": {
+        "bull": {
+          "n": 2,
+          "fwd5_up_rate": 0.0,
+          "fwd5_edge": -49.4,
+          "fwd5_avg_ret": -5.11,
+          "fwd10_up_rate": 0.0,
+          "fwd10_edge": -48.9
+        },
+        "sideways": {
+          "n": 38,
+          "fwd5_up_rate": 47.4,
+          "fwd5_edge": -1.4,
+          "fwd5_avg_ret": -0.84,
+          "fwd10_up_rate": 47.4,
+          "fwd10_edge": -1.0
+        },
+        "bear": {
+          "n": 1118,
+          "fwd5_up_rate": 48.4,
+          "fwd5_edge": 0.9,
+          "fwd5_avg_ret": 0.34,
+          "fwd10_up_rate": 49.1,
+          "fwd10_edge": 1.0
+        }
+      },
+      "per_symbol": {
+        "AAPL": {
+          "buys": 9,
+          "sells": 20,
+          "avg_lag": 1.38,
+          "break_rate": 37.9,
+          "cagr": 14.55,
+          "mdd": -30.14,
+          "sharpe": 0.79,
+          "win_rate": 100.0
+        },
+        "MSFT": {
+          "buys": 10,
+          "sells": 18,
+          "avg_lag": 1.18,
+          "break_rate": 53.6,
+          "cagr": 5.92,
+          "mdd": -25.92,
+          "sharpe": 0.45,
+          "win_rate": 66.7
+        },
+        "NVDA": {
+          "buys": 9,
+          "sells": 26,
+          "avg_lag": 1.26,
+          "break_rate": 37.1,
+          "cagr": 19.56,
+          "mdd": -41.57,
+          "sharpe": 0.83,
+          "win_rate": 100.0
+        },
+        "TSLA": {
+          "buys": 15,
+          "sells": 12,
+          "avg_lag": 1.15,
+          "break_rate": 48.1,
+          "cagr": 20.87,
+          "mdd": -44.89,
+          "sharpe": 0.65,
+          "win_rate": 80.0
+        },
+        "GOOG": {
+          "buys": 12,
+          "sells": 28,
+          "avg_lag": 1.2,
+          "break_rate": 45.0,
+          "cagr": -0.97,
+          "mdd": -20.52,
+          "sharpe": 0.03,
+          "win_rate": 100.0
+        },
+        "600570.SS": {
+          "buys": 23,
+          "sells": 4,
+          "avg_lag": 1.22,
+          "break_rate": 55.6,
+          "cagr": -4.98,
+          "mdd": -58.07,
+          "sharpe": -0.05,
+          "win_rate": 0.0
+        },
+        "600111.SS": {
+          "buys": 20,
+          "sells": 3,
+          "avg_lag": 1.22,
+          "break_rate": 34.8,
+          "cagr": -7.89,
+          "mdd": -50.39,
+          "sharpe": -0.11,
+          "win_rate": 0.0
+        },
+        "BTC-USD": {
+          "buys": 7,
+          "sells": 19,
+          "avg_lag": 1.46,
+          "break_rate": 34.6,
+          "cagr": 11.98,
+          "mdd": -24.47,
+          "sharpe": 0.57,
+          "win_rate": 100.0
+        }
+      }
+    },
+    {
+      "id": "v3b_bs2",
+      "label": "V3b·并列二买卖",
+      "short_tag": "二买",
+      "name": "V3b 中枢并列二买卖 (V240524)",
+      "description": "最近 9 笔内寻找与当下完成分型区间重合 ≥2 次的并列二买/二卖（最小笔长 7K）。",
+      "source": "cxt_second_bs_V240524",
+      "buy_count": 1230,
+      "sell_count": 1187,
+      "avg_lag_bars": 1.24,
+      "bi_break_rate": 47.8,
+      "fwd5_up_rate": 47.8,
+      "fwd5_edge": -0.7,
+      "fwd5_avg_ret": -0.08,
+      "fwd10_up_rate": 46.5,
+      "fwd10_edge": -2.0,
+      "fwd10_avg_ret": -0.34,
+      "trades": 505,
+      "win_rate": 50.3,
+      "avg_trade_ret": 5.96,
+      "profit_factor": 1.66,
+      "median_cagr": 1.63,
+      "median_mdd": -50.81,
+      "median_sharpe": 0.2,
+      "regimes": {
+        "bull": {
+          "n": 404,
+          "fwd5_up_rate": 48.3,
+          "fwd5_edge": -1.1,
+          "fwd5_avg_ret": 0.14,
+          "fwd10_up_rate": 47.8,
+          "fwd10_edge": -1.1
+        },
+        "sideways": {
+          "n": 334,
+          "fwd5_up_rate": 42.5,
+          "fwd5_edge": -6.3,
+          "fwd5_avg_ret": -1.25,
+          "fwd10_up_rate": 41.7,
+          "fwd10_edge": -6.7
+        },
+        "bear": {
+          "n": 491,
+          "fwd5_up_rate": 51.1,
+          "fwd5_edge": 3.6,
+          "fwd5_avg_ret": 0.54,
+          "fwd10_up_rate": 48.7,
+          "fwd10_edge": 0.6
+        }
+      },
+      "per_symbol": {
+        "AAPL": {
+          "buys": 19,
+          "sells": 23,
+          "avg_lag": 1.14,
+          "break_rate": 52.4,
+          "cagr": 0.99,
+          "mdd": -24.35,
+          "sharpe": 0.14,
+          "win_rate": 37.5
+        },
+        "MSFT": {
+          "buys": 17,
+          "sells": 20,
+          "avg_lag": 1.16,
+          "break_rate": 56.8,
+          "cagr": -1.38,
+          "mdd": -34.55,
+          "sharpe": -0.05,
+          "win_rate": 40.0
+        },
+        "NVDA": {
+          "buys": 18,
+          "sells": 14,
+          "avg_lag": 1.13,
+          "break_rate": 40.6,
+          "cagr": 24.9,
+          "mdd": -46.29,
+          "sharpe": 0.82,
+          "win_rate": 100.0
+        },
+        "TSLA": {
+          "buys": 13,
+          "sells": 23,
+          "avg_lag": 1.14,
+          "break_rate": 58.3,
+          "cagr": 5.39,
+          "mdd": -53.77,
+          "sharpe": 0.33,
+          "win_rate": 37.5
+        },
+        "GOOG": {
+          "buys": 18,
+          "sells": 13,
+          "avg_lag": 1.13,
+          "break_rate": 61.3,
+          "cagr": 16.56,
+          "mdd": -25.37,
+          "sharpe": 0.78,
+          "win_rate": 55.6
+        },
+        "600570.SS": {
+          "buys": 14,
+          "sells": 6,
+          "avg_lag": 1.4,
+          "break_rate": 50.0,
+          "cagr": 9.16,
+          "mdd": -51.73,
+          "sharpe": 0.44,
+          "win_rate": 66.7
+        },
+        "600111.SS": {
+          "buys": 20,
+          "sells": 16,
+          "avg_lag": 1.33,
+          "break_rate": 36.1,
+          "cagr": -1.99,
+          "mdd": -53.57,
+          "sharpe": 0.05,
+          "win_rate": 66.7
+        },
+        "BTC-USD": {
+          "buys": 23,
+          "sells": 20,
+          "avg_lag": 1.35,
+          "break_rate": 51.2,
+          "cagr": 19.16,
+          "mdd": -41.93,
+          "sharpe": 0.58,
+          "win_rate": 63.6
+        }
+      }
+    },
+    {
+      "id": "v3c_bs3",
+      "label": "V3c·中枢三买卖",
+      "short_tag": "三买",
+      "name": "V3c 中枢三买卖 (V230318/V230228)",
+      "description": "123 构成中枢后 4 离开、5 回抽不破上/下沿且 SMA34 同向新高/新低，辅以多笔突破三买。",
+      "source": "cxt_third_bs_V230318 + cxt_third_buy_V230228",
+      "buy_count": 1872,
+      "sell_count": 532,
+      "avg_lag_bars": 1.24,
+      "bi_break_rate": 47.3,
+      "fwd5_up_rate": 49.9,
+      "fwd5_edge": 1.4,
+      "fwd5_avg_ret": 0.4,
+      "fwd10_up_rate": 50.6,
+      "fwd10_edge": 2.1,
+      "fwd10_avg_ret": 0.78,
+      "trades": 178,
+      "win_rate": 35.4,
+      "avg_trade_ret": 31.55,
+      "profit_factor": 2.34,
+      "median_cagr": 3.4,
+      "median_mdd": -60.58,
+      "median_sharpe": 0.31,
+      "regimes": {
+        "bull": {
+          "n": 1362,
+          "fwd5_up_rate": 49.0,
+          "fwd5_edge": -0.4,
+          "fwd5_avg_ret": 0.38,
+          "fwd10_up_rate": 49.2,
+          "fwd10_edge": 0.3
+        },
+        "sideways": {
+          "n": 277,
+          "fwd5_up_rate": 52.0,
+          "fwd5_edge": 3.2,
+          "fwd5_avg_ret": 0.69,
+          "fwd10_up_rate": 55.1,
+          "fwd10_edge": 6.7
+        },
+        "bear": {
+          "n": 233,
+          "fwd5_up_rate": 53.2,
+          "fwd5_edge": 5.7,
+          "fwd5_avg_ret": 0.15,
+          "fwd10_up_rate": 54.1,
+          "fwd10_edge": 6.0
+        }
+      },
+      "per_symbol": {
+        "AAPL": {
+          "buys": 24,
+          "sells": 6,
+          "avg_lag": 1.23,
+          "break_rate": 30.0,
+          "cagr": 7.37,
+          "mdd": -36.5,
+          "sharpe": 0.45,
+          "win_rate": 33.3
+        },
+        "MSFT": {
+          "buys": 22,
+          "sells": 5,
+          "avg_lag": 1.15,
+          "break_rate": 59.3,
+          "cagr": 2.33,
+          "mdd": -43.49,
+          "sharpe": 0.22,
+          "win_rate": 50.0
+        },
+        "NVDA": {
+          "buys": 22,
+          "sells": 2,
+          "avg_lag": 1.25,
+          "break_rate": 29.2,
+          "cagr": 40.04,
+          "mdd": -50.17,
+          "sharpe": 0.98,
+          "win_rate": 100.0
+        },
+        "TSLA": {
+          "buys": 23,
+          "sells": 12,
+          "avg_lag": 1.17,
+          "break_rate": 65.7,
+          "cagr": -14.74,
+          "mdd": -78.14,
+          "sharpe": -0.09,
+          "win_rate": 33.3
+        },
+        "GOOG": {
+          "buys": 28,
+          "sells": 7,
+          "avg_lag": 1.09,
+          "break_rate": 40.0,
+          "cagr": 25.8,
+          "mdd": -29.43,
+          "sharpe": 1.08,
+          "win_rate": 100.0
+        },
+        "600570.SS": {
+          "buys": 20,
+          "sells": 8,
+          "avg_lag": 1.25,
+          "break_rate": 57.1,
+          "cagr": 3.5,
+          "mdd": -45.62,
+          "sharpe": 0.27,
+          "win_rate": 50.0
+        },
+        "600111.SS": {
+          "buys": 15,
+          "sells": 11,
+          "avg_lag": 1.19,
+          "break_rate": 34.6,
+          "cagr": 18.04,
+          "mdd": -23.86,
+          "sharpe": 0.82,
+          "win_rate": 100.0
+        },
+        "BTC-USD": {
+          "buys": 36,
+          "sells": 8,
+          "avg_lag": 1.41,
+          "break_rate": 52.3,
+          "cagr": 9.13,
+          "mdd": -70.46,
+          "sharpe": 0.35,
+          "win_rate": 33.3
+        }
+      }
+    },
+    {
+      "id": "v3d_multi_bi",
+      "label": "V3d·五七九笔形态",
+      "short_tag": "多笔",
+      "name": "V3d 五/七/九笔完全分类 (V230619~21)",
+      "description": "按 9→7→5 笔优先级识别 aAb、aAbBc、ABC、类趋势背驰、颈线突破与类二/三类买卖点。",
+      "source": "cxt_five_bi + cxt_seven_bi + cxt_nine_bi",
+      "buy_count": 4478,
+      "sell_count": 4243,
+      "avg_lag_bars": 1.23,
+      "bi_break_rate": 47.9,
+      "fwd5_up_rate": 48.4,
+      "fwd5_edge": -0.1,
+      "fwd5_avg_ret": 0.18,
+      "fwd10_up_rate": 47.9,
+      "fwd10_edge": -0.6,
+      "fwd10_avg_ret": 0.28,
+      "trades": 1801,
+      "win_rate": 53.7,
+      "avg_trade_ret": 1.64,
+      "profit_factor": 1.33,
+      "median_cagr": 1.94,
+      "median_mdd": -53.25,
+      "median_sharpe": 0.2,
+      "regimes": {
+        "bull": {
+          "n": 1721,
+          "fwd5_up_rate": 47.4,
+          "fwd5_edge": -2.0,
+          "fwd5_avg_ret": 0.29,
+          "fwd10_up_rate": 48.1,
+          "fwd10_edge": -0.8
+        },
+        "sideways": {
+          "n": 767,
+          "fwd5_up_rate": 46.7,
+          "fwd5_edge": -2.1,
+          "fwd5_avg_ret": -0.17,
+          "fwd10_up_rate": 43.8,
+          "fwd10_edge": -4.6
+        },
+        "bear": {
+          "n": 1981,
+          "fwd5_up_rate": 49.8,
+          "fwd5_edge": 2.3,
+          "fwd5_avg_ret": 0.22,
+          "fwd10_up_rate": 49.4,
+          "fwd10_edge": 1.3
+        }
+      },
+      "per_symbol": {
+        "AAPL": {
+          "buys": 59,
+          "sells": 65,
+          "avg_lag": 1.23,
+          "break_rate": 52.4,
+          "cagr": 1.93,
+          "mdd": -28.02,
+          "sharpe": 0.2,
+          "win_rate": 62.1
+        },
+        "MSFT": {
+          "buys": 51,
+          "sells": 68,
+          "avg_lag": 1.17,
+          "break_rate": 54.6,
+          "cagr": 4.72,
+          "mdd": -27.09,
+          "sharpe": 0.35,
+          "win_rate": 56.0
+        },
+        "NVDA": {
+          "buys": 49,
+          "sells": 54,
+          "avg_lag": 1.19,
+          "break_rate": 40.8,
+          "cagr": 14.92,
+          "mdd": -46.29,
+          "sharpe": 0.55,
+          "win_rate": 65.4
+        },
+        "TSLA": {
+          "buys": 67,
+          "sells": 62,
+          "avg_lag": 1.16,
+          "break_rate": 50.4,
+          "cagr": 2.86,
+          "mdd": -54.19,
+          "sharpe": 0.29,
+          "win_rate": 47.8
+        },
+        "GOOG": {
+          "buys": 60,
+          "sells": 69,
+          "avg_lag": 1.16,
+          "break_rate": 53.5,
+          "cagr": -1.73,
+          "mdd": -37.9,
+          "sharpe": 0.02,
+          "win_rate": 72.4
+        },
+        "600570.SS": {
+          "buys": 73,
+          "sells": 44,
+          "avg_lag": 1.23,
+          "break_rate": 48.7,
+          "cagr": -3.04,
+          "mdd": -72.67,
+          "sharpe": 0.06,
+          "win_rate": 42.9
+        },
+        "600111.SS": {
+          "buys": 58,
+          "sells": 41,
+          "avg_lag": 1.27,
+          "break_rate": 41.4,
+          "cagr": 11.96,
+          "mdd": -44.31,
+          "sharpe": 0.51,
+          "win_rate": 50.0
+        },
+        "BTC-USD": {
+          "buys": 63,
+          "sells": 82,
+          "avg_lag": 1.43,
+          "break_rate": 49.0,
+          "cagr": -8.92,
+          "mdd": -74.96,
+          "sharpe": -0.07,
+          "win_rate": 40.6
+        }
+      }
+    },
+    {
+      "id": "v3e_three_bi",
+      "label": "V3e·三笔完全分类",
+      "short_tag": "三笔",
+      "name": "V3e 三笔 12 种完全分类 (V230618)",
+      "description": "对最近三笔做严格 12 分类，在盘背、奔走型与不重合三类结构上触发买卖信号。",
+      "source": "cxt_three_bi_V230618",
+      "buy_count": 3820,
+      "sell_count": 3458,
+      "avg_lag_bars": 1.22,
+      "bi_break_rate": 47.6,
+      "fwd5_up_rate": 48.8,
+      "fwd5_edge": 0.3,
+      "fwd5_avg_ret": 0.44,
+      "fwd10_up_rate": 47.8,
+      "fwd10_edge": -0.7,
+      "fwd10_avg_ret": 0.42,
+      "trades": 1672,
+      "win_rate": 51.6,
+      "avg_trade_ret": 1.0,
+      "profit_factor": 1.14,
+      "median_cagr": -2.26,
+      "median_mdd": -57.19,
+      "median_sharpe": 0.17,
+      "regimes": {
+        "bull": {
+          "n": 1884,
+          "fwd5_up_rate": 49.0,
+          "fwd5_edge": -0.4,
+          "fwd5_avg_ret": 0.53,
+          "fwd10_up_rate": 48.4,
+          "fwd10_edge": -0.5
+        },
+        "sideways": {
+          "n": 525,
+          "fwd5_up_rate": 47.8,
+          "fwd5_edge": -1.0,
+          "fwd5_avg_ret": -0.09,
+          "fwd10_up_rate": 44.7,
+          "fwd10_edge": -3.7
+        },
+        "bear": {
+          "n": 1407,
+          "fwd5_up_rate": 49.0,
+          "fwd5_edge": 1.5,
+          "fwd5_avg_ret": 0.52,
+          "fwd10_up_rate": 48.3,
+          "fwd10_edge": 0.2
+        }
+      },
+      "per_symbol": {
+        "AAPL": {
+          "buys": 52,
+          "sells": 51,
+          "avg_lag": 1.21,
+          "break_rate": 47.6,
+          "cagr": 6.6,
+          "mdd": -27.1,
+          "sharpe": 0.46,
+          "win_rate": 64.0
+        },
+        "MSFT": {
+          "buys": 46,
+          "sells": 52,
+          "avg_lag": 1.16,
+          "break_rate": 52.0,
+          "cagr": -7.83,
+          "mdd": -44.49,
+          "sharpe": -0.33,
+          "win_rate": 48.0
+        },
+        "NVDA": {
+          "buys": 53,
+          "sells": 48,
+          "avg_lag": 1.28,
+          "break_rate": 41.6,
+          "cagr": 21.04,
+          "mdd": -50.17,
+          "sharpe": 0.67,
+          "win_rate": 52.2
+        },
+        "TSLA": {
+          "buys": 44,
+          "sells": 58,
+          "avg_lag": 1.18,
+          "break_rate": 49.0,
+          "cagr": 0.66,
+          "mdd": -42.83,
+          "sharpe": 0.21,
+          "win_rate": 45.5
+        },
+        "GOOG": {
+          "buys": 68,
+          "sells": 49,
+          "avg_lag": 1.16,
+          "break_rate": 50.4,
+          "cagr": 8.05,
+          "mdd": -40.45,
+          "sharpe": 0.45,
+          "win_rate": 67.9
+        },
+        "600570.SS": {
+          "buys": 67,
+          "sells": 38,
+          "avg_lag": 1.25,
+          "break_rate": 49.5,
+          "cagr": -3.17,
+          "mdd": -68.5,
+          "sharpe": 0.05,
+          "win_rate": 50.0
+        },
+        "600111.SS": {
+          "buys": 44,
+          "sells": 31,
+          "avg_lag": 1.25,
+          "break_rate": 44.0,
+          "cagr": 3.64,
+          "mdd": -45.77,
+          "sharpe": 0.27,
+          "win_rate": 46.7
+        },
+        "BTC-USD": {
+          "buys": 62,
+          "sells": 62,
+          "avg_lag": 1.46,
+          "break_rate": 48.4,
+          "cagr": -2.49,
+          "mdd": -68.16,
+          "sharpe": 0.07,
+          "win_rate": 55.2
+        }
+      }
+    }
+  ]
+}

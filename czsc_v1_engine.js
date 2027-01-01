@@ -535,6 +535,9 @@
   }
 
   function getChartOverlayData(bars, rawConfig) {
+    if (runtime.activeStage === 'v3' && root.CzscV3Module && typeof root.CzscV3Module.getChartOverlayData === 'function') {
+      return root.CzscV3Module.getChartOverlayData(bars);
+    }
     if (runtime.activeStage === 'v2' && root.CzscV2Module && typeof root.CzscV2Module.getChartOverlayData === 'function') {
       return root.CzscV2Module.getChartOverlayData(bars);
     }
@@ -586,6 +589,9 @@
   };
 
   function getActiveLabel() {
+    if (runtime.activeStage === 'v3' && root.CzscV3Module && typeof root.CzscV3Module.getActiveLabel === 'function') {
+      return root.CzscV3Module.getActiveLabel();
+    }
     if (runtime.activeStage === 'v2' && root.CzscV2Module && typeof root.CzscV2Module.getActiveLabel === 'function') {
       return root.CzscV2Module.getActiveLabel();
     }
@@ -741,14 +747,14 @@
 
   function syncStageParamVisibility() {
     if (typeof document === 'undefined') return;
-    const hideV1 = runtime.activeStage === 'v2';
+    const hideV1 = runtime.activeStage !== 'v1';
     document.querySelectorAll('.czsc-v1-param').forEach(el => {
       el.classList.toggle('czsc-v1-hidden', hideV1);
     });
   }
 
   function selectStage(stage) {
-    if (stage !== 'v1' && stage !== 'v2') return;
+    if (stage !== 'v1' && stage !== 'v2' && stage !== 'v3') return;
     runtime.activeStage = stage;
     syncStageParamVisibility();
     updateSidebarVerBadge();
@@ -764,6 +770,7 @@
     el.innerHTML = `
       <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v1' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v1')">V1 几何底座</button>
       <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v2' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v2')">V2 笔结束五流派</button>
+      <button type="button" class="czsc-stage-tab ${runtime.activeStage === 'v3' ? 'active' : ''}" onclick="window.CzscV1Module.selectStage('v3')">V3 中枢与买卖点</button>
     `;
     syncStageParamVisibility();
   }
@@ -819,6 +826,10 @@
   }
 
   function renderPage() {
+    if (runtime.activeStage === 'v3' && root.CzscV3Module && typeof root.CzscV3Module.renderV3Page === 'function') {
+      root.CzscV3Module.renderV3Page();
+      return;
+    }
     if (runtime.activeStage === 'v2' && root.CzscV2Module && typeof root.CzscV2Module.renderV2Page === 'function') {
       root.CzscV2Module.renderV2Page();
       return;

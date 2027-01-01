@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import run_lower_shadow_scan as ls
 import run_czsc_v1_benchmark as v1
 import run_czsc_v2_benchmark as v2
+import run_czsc_v3_benchmark as v3
 
 app = FastAPI(title="Chanlun Quant Server")
 
@@ -33,6 +34,37 @@ async def calculate_signals(symbol: str, tf: str, config: dict | None = None):
 
         cfg = config or {}
         stage = cfg.get("stage", "v1")
+        if stage == "v3":
+            method_id = cfg.get("v3_method", "v3e_three_bi")
+            res = v3.analyze_czsc_v3(bars, method_id=method_id)
+            markers = []
+            for s in res["signals"]:
+                is_buy = s["direction"] == "buy"
+                markers.append({
+                    "time": s["confirm_date"],
+                    "peak_time": s["peak_date"],
+                    "position": "belowBar" if is_buy else "aboveBar",
+                    "color": "#00FFD1" if is_buy else "#FF5E5E",
+                    "shape": "arrowUp" if is_buy else "arrowDown",
+                    "text": f"{'B' if is_buy else 'S'}·{s['sub_tag']}",
+                    "type": "BuyV3_Confirmed" if is_buy else "SellV3_Confirmed",
+                    "sub_tag": s["sub_tag"],
+                    "lag_bars": s["lag_bars"],
+                    "bi_broken_later": s["bi_broken_later"],
+                    "size": 1,
+                })
+            return {
+                "symbol": symbol,
+                "interval": tf,
+                "stage": "v3",
+                "v3_method": method_id,
+                "last_update": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "bi": res["bis"],
+                "ubi": res["ubi"],
+                "zs": res["zss"],
+                "markers": markers,
+            }
+
         if stage == "v2":
             method_id = cfg.get("v2_method", "v2a_pause")
             res = v2.analyze_czsc_v2(bars, method_id=method_id)
@@ -104,6 +136,7 @@ async def run_strategy(request: Request):
     cfg = {
         "stage": payload.get("stage", "v1"),
         "v2_method": payload.get("v2_method", "v2a_pause"),
+        "v3_method": payload.get("v3_method", "v3e_three_bi"),
         "enable_include": payload.get("enable_include", True),
         "min_bi_len": payload.get("min_bi_len", 6),
         "fx_strength": payload.get("fx_strength", "all"),

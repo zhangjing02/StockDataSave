@@ -2238,7 +2238,7 @@ input:checked + .sl-slider:before { transform: translateX(16px); background-colo
 /* ── CZSC V1 Version Controls & Badges ── */
 .czsc-ver-tag {
   display: inline-block;
-  margin-left: 5px;
+  margin-left: 4px;
   font-size: 9px;
   font-weight: 700;
   padding: 1px 6px;
@@ -2246,6 +2246,15 @@ input:checked + .sl-slider:before { transform: translateX(16px); background-colo
   background: rgba(96, 165, 250, 0.2);
   color: #93c5fd;
   vertical-align: middle;
+  max-width: 78px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.strategy-list-item .sl-name {
+  min-width: 0;
+  white-space: nowrap;
+  gap: 6px;
 }
 .czsc-version-bar {
   display: flex;

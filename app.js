@@ -144,6 +144,9 @@ function bootstrap() {
   if (window.CzscV2Module && typeof window.CzscV2Module.initBenchmark === 'function') {
     window.CzscV2Module.initBenchmark();
   }
+  if (window.CzscV3Module && typeof window.CzscV3Module.initBenchmark === 'function') {
+    window.CzscV3Module.initBenchmark();
+  }
   loadMarketInfo().then(() => {
       loadChartData(state.symbol, state.tf);
   });
@@ -1193,9 +1196,59 @@ async function loadSignals(symbol, tf) {
   const cb = document.getElementById('toggleChanlunBtn');
   if (cb && !cb.checked) return;
 
-  // Stage 0: Prefer real in-browser CZSC V1 geometric engine (zero future leakage, Up+Down bis, B+S markers)
+  // Stage 0: Prefer real in-browser CZSC V1/V2/V3 causal engine (zero future leakage, Up+Down bis, ZS boxes, B+S markers)
   if (window.CzscV1Module && Array.isArray(currentPriceData) && currentPriceData.length >= 10 && tf !== '1m' && tf !== '5d') {
     const ov = window.CzscV1Module.getChartOverlayData(currentPriceData);
+    if (Array.isArray(ov.zsBoxes) && ov.zsBoxes.length > 0) {
+      ov.zsBoxes.forEach(zs => {
+        if (!(zs.end_time > zs.start_time && zs.zg > zs.zd)) return;
+        const boxFill = chart.addBaselineSeries({
+          baseValue: { type: 'price', price: zs.zd },
+          topFillColor1: 'rgba(245, 158, 11, 0.14)',
+          topFillColor2: 'rgba(245, 158, 11, 0.14)',
+          topLineColor: 'rgba(245, 158, 11, 0.85)',
+          topLineWidth: 1,
+          bottomFillColor1: 'transparent',
+          bottomFillColor2: 'transparent',
+          bottomLineColor: 'transparent',
+          lastValueVisible: false,
+          priceLineVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        boxFill.setData([
+          { time: Number(zs.start_time), value: Number(zs.zg) },
+          { time: Number(zs.end_time), value: Number(zs.zg) },
+        ]);
+        signalSeriesList.push(boxFill);
+
+        const zdLine = chart.addLineSeries({
+          color: 'rgba(245, 158, 11, 0.85)',
+          lineWidth: 1,
+          lastValueVisible: false,
+          priceLineVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        zdLine.setData([
+          { time: Number(zs.start_time), value: Number(zs.zd) },
+          { time: Number(zs.end_time), value: Number(zs.zd) },
+        ]);
+        signalSeriesList.push(zdLine);
+
+        const zzLine = chart.addLineSeries({
+          color: 'rgba(245, 158, 11, 0.4)',
+          lineWidth: 1,
+          lineStyle: LightweightCharts.LineStyle.Dashed,
+          lastValueVisible: false,
+          priceLineVisible: false,
+          crosshairMarkerVisible: false,
+        });
+        zzLine.setData([
+          { time: Number(zs.start_time), value: Number(zs.zz) },
+          { time: Number(zs.end_time), value: Number(zs.zz) },
+        ]);
+        signalSeriesList.push(zzLine);
+      });
+    }
     if (ov.biPoints && ov.biPoints.length > 1) {
       const biSer = chart.addLineSeries({
         color: '#60a5fa',
