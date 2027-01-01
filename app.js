@@ -104,6 +104,7 @@ let candleSeries, volumeSeries, emaSeries, smaSeries, areaSeries;
 let currentTF = '1m'; 
 let currentSymbol = 'AAPL';
 let signalSeriesList = [];
+let chanlunMarkers = [];
 let maSeriesGroup = {}; // Store all MA series
 let bollSeriesGroup = {}; // Store BOLL (Upper, Middle, Lower)
 let subCharts = {};     // Store MACD/RSI/KDJ/CCI chart instances
@@ -372,7 +373,7 @@ function switchMainTab(tabId) {
   
   document.getElementById('tab' + tabId.charAt(0).toUpperCase() + tabId.slice(1)).style.display = 'block';
   // Match nav item index
-  const navIndexMap = { 'chart': 0, 'lab': 1, 'news': 2 };
+  const navIndexMap = { 'chart': 0, 'lab': 1, 'lowerShadow': 2, 'news': 3 };
   if(navItems[navIndexMap[tabId]]) navItems[navIndexMap[tabId]].classList.add('active');
   
   if(tabId === 'chart') {
@@ -380,6 +381,8 @@ function switchMainTab(tabId) {
     setTimeout(() => {
       if(chart) chart.applyOptions({ width: document.getElementById('chartContainer').clientWidth });
     }, 100);
+  } else if (tabId === 'lowerShadow') {
+    if (window.LowerShadowModule) window.LowerShadowModule.renderPage();
   } else if (tabId === 'news') {
     loadNews();
   }
@@ -653,6 +656,9 @@ async function loadChartData(symbol, tf) {
     updateStats(symbol, data);
     await loadSignals(symbol, fetchTf);
     await loadChips(symbol); // New: Load Volume Profile
+    if (window.LowerShadowModule) {
+      await window.LowerShadowModule.onSymbolDataLoaded(symbol, fetchTf, data, chipHistory);
+    }
 
   } catch (e) {
     showError(`❌ Failed to load: ${e.message}`);
@@ -1069,7 +1075,8 @@ async function loadSignals(symbol, tf) {
   // 1. Clear existing
   signalSeriesList.forEach(s => chart.removeSeries(s));
   signalSeriesList = [];
-  candleSeries.setMarkers([]);
+  chanlunMarkers = [];
+  syncChartMarkers();
 
   const cb = document.getElementById('toggleChanlunBtn');
   if (cb && !cb.checked) return;
@@ -1139,8 +1146,11 @@ function renderSignalData(s) {
     ser.setData(uniqueByTime(pts));
   }
   if (s.markers && s.markers.length > 0) {
-    candleSeries.setMarkers(s.markers);
+    chanlunMarkers = s.markers.slice();
+  } else {
+    chanlunMarkers = [];
   }
+  syncChartMarkers();
 }
 
 
@@ -1867,15 +1877,34 @@ function renderEquityCurve(equityData, initialCapital) {
 }
 
 // ── Overlay Controls ──
+function syncChartMarkers() {
+  if (!candleSeries) return;
+  const merged = [];
+  const cbChan = document.getElementById('toggleChanlunBtn');
+  if (!cbChan || cbChan.checked) {
+    chanlunMarkers.forEach(m => { if (m && m.time != null) merged.push(m); });
+  }
+  const cbLs = document.getElementById('toggleLowerShadowBtn');
+  if (window.LowerShadowModule && (!cbLs || cbLs.checked)) {
+    window.LowerShadowModule.getChartMarkers().forEach(m => { if (m && m.time != null) merged.push(m); });
+  }
+  merged.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+  try { candleSeries.setMarkers(merged); } catch (e) {}
+}
+
+function toggleLowerShadowOverlay(checked) {
+  syncChartMarkers();
+  if (window.LowerShadowModule) window.LowerShadowModule.updateQuickStrip();
+}
+
 function toggleChanlunIndicators(checked) {
   if (checked) {
     loadSignals(currentSymbol, currentTF);
   } else {
     signalSeriesList.forEach(s => chart.removeSeries(s));
     signalSeriesList = [];
-    if (candleSeries) {
-      try { candleSeries.setMarkers([]); } catch(e){}
-    }
+    chanlunMarkers = [];
+    syncChartMarkers();
   }
 }
 
