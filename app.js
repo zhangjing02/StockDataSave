@@ -70,6 +70,7 @@ let state = {
   symbol:   'AAPL',
   tf:       '1d',
   wlCategory: 'stocks', // NEW: watchlist category
+  wlFilter: '',
   searchKeyword: '',
   mainTab: 'chart', // NEW: current main tab
   indicators: {
@@ -115,6 +116,7 @@ chartReady = new Promise(resolve => { resolveChartReady = resolve; });
 
 // ── Init ─────────────────────────────────────────────────
 function bootstrap() {
+  renderWatchlist();
   onSelectSymbol(state.symbol); // Initializes header text
   initChart();
   loadMarketInfo().then(() => {
@@ -224,9 +226,105 @@ document.addEventListener('click', (e) => {
 // ── Watchlist & Search Logic ─────────────────────────────
 // ── End of search logic ───────────────────────────────────
 
+// ── Persistent Watchlist Panel ───────────────────────────
+function getSymbolCategory(sym) {
+  if ((CONFIG.stocks || []).includes(sym)) return 'stocks';
+  if ((CONFIG.etfs || []).includes(sym)) return 'etfs';
+  if ((CONFIG.crypto || []).includes(sym)) return 'crypto';
+  return state.wlCategory;
+}
+
+function switchWatchlistCategory(cat) {
+  state.wlCategory = cat;
+  renderWatchlist();
+}
+
+function onWatchlistFilter(val) {
+  state.wlFilter = (val || '').trim().toLowerCase();
+  renderWatchlist();
+}
+
+function renderWatchlist() {
+  const container = document.getElementById('watchlistItems');
+  if (!container) return;
+
+  const stocks = CONFIG.stocks || [];
+  const etfs = CONFIG.etfs || [];
+  const crypto = CONFIG.crypto || [];
+
+  const totalEl = document.getElementById('wlTotalCount');
+  if (totalEl) totalEl.textContent = String(stocks.length + etfs.length + crypto.length);
+  const cStocks = document.getElementById('cnt-stocks');
+  if (cStocks) cStocks.textContent = String(stocks.length);
+  const cEtfs = document.getElementById('cnt-etfs');
+  if (cEtfs) cEtfs.textContent = String(etfs.length);
+  const cCrypto = document.getElementById('cnt-crypto');
+  if (cCrypto) cCrypto.textContent = String(crypto.length);
+
+  document.querySelectorAll('#wlTabs .wl-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.cat === state.wlCategory && !state.wlFilter);
+  });
+
+  const q = state.wlFilter;
+  const items = [];
+  if (q) {
+    [
+      { list: stocks, tag: '美股' },
+      { list: etfs, tag: 'ETF' },
+      { list: crypto, tag: '加密' }
+    ].forEach(group => {
+      group.list.forEach(sym => {
+        const name = CONFIG.names[sym] || '';
+        if (sym.toLowerCase().includes(q) || name.toLowerCase().includes(q)) {
+          items.push({ sym, name, tag: group.tag });
+        }
+      });
+    });
+  } else {
+    (CONFIG[state.wlCategory] || []).forEach(sym => {
+      items.push({ sym, name: CONFIG.names[sym] || '', tag: '' });
+    });
+  }
+
+  container.innerHTML = '';
+  if (items.length === 0) {
+    container.innerHTML = '<div class="wl-empty">无匹配标的</div>';
+    return;
+  }
+
+  let activeBtn = null;
+  items.forEach(({ sym, name, tag }) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wl-item' + (sym === state.symbol ? ' active' : '');
+    btn.dataset.symbol = sym;
+    btn.onclick = () => {
+      onSelectSymbol(sym);
+      if (state.mainTab === 'news') switchMainTab('chart');
+    };
+    btn.innerHTML = `
+      <div class="wl-left">
+        <span class="wl-ticker">${sym}</span>
+        <span class="wl-name">${name}</span>
+      </div>
+      ${tag ? `<span class="wl-cat-badge">${tag}</span>` : ''}
+    `;
+    container.appendChild(btn);
+    if (sym === state.symbol) activeBtn = btn;
+  });
+
+  if (activeBtn) {
+    activeBtn.scrollIntoView({ block: 'nearest' });
+  }
+}
+
 function onSelectSymbol(sym) {
   state.symbol = sym;
   currentSymbol = sym;
+  if (!state.wlFilter) {
+    state.wlCategory = getSymbolCategory(sym);
+  }
+  renderWatchlist();
   
   // Update header and title
   const name = CONFIG.names[sym] || sym;
@@ -246,7 +344,7 @@ function switchMainTab(tabId) {
   
   document.getElementById('tab' + tabId.charAt(0).toUpperCase() + tabId.slice(1)).style.display = 'block';
   // Match nav item index
-  const navIndexMap = { 'chart': 0, 'lab': 1, 'news': 3 };
+  const navIndexMap = { 'chart': 0, 'lab': 1, 'news': 2 };
   if(navItems[navIndexMap[tabId]]) navItems[navIndexMap[tabId]].classList.add('active');
   
   if(tabId === 'chart') {

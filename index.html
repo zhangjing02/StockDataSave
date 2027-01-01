@@ -351,9 +351,25 @@ results = on_calculate(df)
               </div>
             </div>
           </div>
-
-        </div>
       </main>
+
+      <!-- Persistent Watchlist Panel -->
+      <aside id="watchlistPanel" class="glass-watchlist">
+        <div class="wl-header">
+          <span class="wl-title"><i class="fas fa-list"></i> 自选标的</span>
+          <span id="wlTotalCount" class="wl-count">75</span>
+        </div>
+        <div class="wl-tabs" id="wlTabs">
+          <button class="wl-tab active" data-cat="stocks" onclick="switchWatchlistCategory('stocks')">美股 <span class="wl-tab-cnt" id="cnt-stocks">54</span></button>
+          <button class="wl-tab" data-cat="etfs" onclick="switchWatchlistCategory('etfs')">ETF <span class="wl-tab-cnt" id="cnt-etfs">11</span></button>
+          <button class="wl-tab" data-cat="crypto" onclick="switchWatchlistCategory('crypto')">加密 <span class="wl-tab-cnt" id="cnt-crypto">10</span></button>
+        </div>
+        <div class="wl-filter-box">
+          <i class="fas fa-filter"></i>
+          <input type="text" id="wlFilterInput" placeholder="筛选列表..." oninput="onWatchlistFilter(this.value)">
+        </div>
+        <div id="watchlistItems" class="watchlist-items"></div>
+      </aside>
     </div>
   </div>
   <script src="app.js"></script>
