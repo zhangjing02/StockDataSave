@@ -1,0 +1,12 @@
+.git
+.github
+.env
+*.env
+data/
+*.db
+*.sqlite*
+workspace.db*
+__pycache__/
+*.pyc
+check_tiingo_keys.py
+.verify-artifacts

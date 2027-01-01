@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Cloudflare R2 Parquet & JSON data lake client with strict prefix isolation.
+
+All reads and writes are strictly confined under `{R2_PREFIX}/` (default `quant/`),
+so co-located buckets (such as MOODY music/covers/lyrics/themes) can never be
+modified or deleted by this client.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import threading
+import time
+from collections import OrderedDict
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+import boto3
+from botocore.config import Config
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+import run_lower_shadow_scan as ls
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+BAR_SCHEMA = pa.schema(
+    [
+        ("date", pa.string()),
+        ("time", pa.int64()),
+        ("open", pa.float64()),
+        ("high", pa.float64()),
+        ("low", pa.float64()),
+        ("close", pa.float64()),
+        ("volume", pa.float64()),
+    ]
+)
+
+BAR_WITH_SYMBOL_SCHEMA = pa.schema(
+    [
+        ("symbol", pa.string()),
+        ("date", pa.string()),
+        ("time", pa.int64()),
+        ("open", pa.float64()),
+        ("high", pa.float64()),
+        ("low", pa.float64()),
+        ("close", pa.float64()),
+        ("volume", pa.float64()),
+    ]
+)
+
+
+def load_dotenv_file(env_path: Optional[str] = None) -> bool:
+    """Load key=value pairs from .env without overriding existing os.environ."""
+    path = env_path or os.path.join(SCRIPT_DIR, ".env")
+    if not os.path.isfile(path):
+        return False
+    with open(path, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+    return True
+
+
+def load_bars_csv_any_tf(csv_path: str, tf: str = "1d") -> List[Dict[str, Any]]:
+    """Load OHLCV bars from CSV preserving daily parity and intraday UTC epoch."""
+    if tf in ("1d", "1wk", "1mo"):
+        return ls.load_bars_csv(csv_path)
+
+    if not os.path.isfile(csv_path):
+        return []
+
+    rows_by_ts: Dict[int, Dict[str, Any]] = {}
+    with open(csv_path, "r", encoding="utf-8-sig", errors="ignore", newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader, None)
+        if not header:
+            return []
+        norm = [str(c).strip().lower() for c in header]
+
+        def find_col(cands: Tuple[str, ...]) -> int:
+            for c in cands:
+                if c in norm:
+                    return norm.index(c)
+            return -1
+
+        dt_idx = find_col(("date", "datetime", "dt", "timestamp", "unnamed: 0", ""))
+        if dt_idx < 0:
+            dt_idx = 0
+        o_idx = find_col(("open",))
+        h_idx = find_col(("high",))
+        l_idx = find_col(("low",))
+        c_idx = find_col(("close",))
+        v_idx = find_col(("volume",))
+        if min(o_idx, h_idx, l_idx, c_idx) < 0:
+            return []
+
+        for row in reader:
+            if len(row) <= max(dt_idx, o_idx, h_idx, l_idx, c_idx):
+                continue
+            raw_dt = row[dt_idx].strip()
+            if not raw_dt:
+                continue
+            clean_dt = raw_dt.replace("T", " ")
+            if "+" in clean_dt:
+                clean_dt = clean_dt.split("+", 1)[0].strip()
+            if clean_dt.endswith("Z"):
+                clean_dt = clean_dt[:-1].strip()
+            try:
+                if len(clean_dt) >= 19:
+                    dt_str = clean_dt[:19]
+                    ts = int(datetime.strptime(dt_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
+                else:
+                    dt_str = clean_dt[:10]
+                    ts = int(datetime.strptime(dt_str, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
+                o = float(row[o_idx])
+                h = float(row[h_idx])
+                l = float(row[l_idx])
+                c = float(row[c_idx])
+                v = float(row[v_idx]) if (v_idx >= 0 and v_idx < len(row) and row[v_idx].strip() != "") else 0.0
+            except (ValueError, TypeError):
+                continue
+            rows_by_ts[ts] = {
+                "date": dt_str,
+                "time": ts,
+                "open": o,
+                "high": h,
+                "low": l,
+                "close": c,
+                "volume": v,
+            }
+
+    return [rows_by_ts[k] for k in sorted(rows_by_ts.keys())]
+
+
+def bars_to_parquet_bytes(bars: List[Dict[str, Any]], include_symbol: Optional[str] = None) -> bytes:
+    """Serialize canonical bar list to zstd-compressed Parquet bytes."""
+    if include_symbol is not None:
+        table = pa.table(
+            {
+                "symbol": pa.array([include_symbol] * len(bars), type=pa.string()),
+                "date": pa.array([str(b["date"]) for b in bars], type=pa.string()),
+                "time": pa.array([int(b["time"]) for b in bars], type=pa.int64()),
+                "open": pa.array([float(b["open"]) for b in bars], type=pa.float64()),
+                "high": pa.array([float(b["high"]) for b in bars], type=pa.float64()),
+                "low": pa.array([float(b["low"]) for b in bars], type=pa.float64()),
+                "close": pa.array([float(b["close"]) for b in bars], type=pa.float64()),
+                "volume": pa.array([float(b.get("volume", 0.0)) for b in bars], type=pa.float64()),
+            },
+            schema=BAR_WITH_SYMBOL_SCHEMA,
+        )
+    else:
+        table = pa.table(
+            {
+                "date": pa.array([str(b["date"]) for b in bars], type=pa.string()),
+                "time": pa.array([int(b["time"]) for b in bars], type=pa.int64()),
+                "open": pa.array([float(b["open"]) for b in bars], type=pa.float64()),
+                "high": pa.array([float(b["high"]) for b in bars], type=pa.float64()),
+                "low": pa.array([float(b["low"]) for b in bars], type=pa.float64()),
+                "close": pa.array([float(b["close"]) for b in bars], type=pa.float64()),
+                "volume": pa.array([float(b.get("volume", 0.0)) for b in bars], type=pa.float64()),
+            },
+            schema=BAR_SCHEMA,
+        )
+    buf = io.BytesIO()
+    pq.write_table(table, buf, compression="zstd")
+    return buf.getvalue()
+
+
+def parquet_bytes_to_bars(raw_bytes: bytes) -> List[Dict[str, Any]]:
+    """Deserialize Parquet bytes back to canonical bar dicts."""
+    table = pq.read_table(io.BytesIO(raw_bytes))
+    dates = table.column("date").to_pylist()
+    times = table.column("time").to_pylist()
+    opens = table.column("open").to_pylist()
+    highs = table.column("high").to_pylist()
+    lows = table.column("low").to_pylist()
+    closes = table.column("close").to_pylist()
+    vols = table.column("volume").to_pylist()
+    return [
+        {
+            "date": dates[i],
+            "time": int(times[i]),
+            "open": float(opens[i]),
+            "high": float(highs[i]),
+            "low": float(lows[i]),
+            "close": float(closes[i]),
+            "volume": float(vols[i]),
+        }
+        for i in range(len(times))
+    ]
+
+
+class R2LakeClient:
+    """Thread-safe S3-compatible R2 client strictly scoped to a single prefix."""
+
+    def __init__(
+        self,
+        account_id: Optional[str] = None,
+        bucket: Optional[str] = None,
+        prefix: Optional[str] = None,
+        access_key_id: Optional[str] = None,
+        secret_access_key: Optional[str] = None,
+        proxy: Optional[str] = None,
+        ttl_sec: float = 300.0,
+        maxsize: int = 256,
+    ) -> None:
+        self.account_id = (account_id if account_id is not None else os.environ.get("R2_ACCOUNT_ID", "")).strip()
+        self.bucket = (bucket if bucket is not None else os.environ.get("R2_BUCKET", "")).strip()
+        raw_prefix = prefix if prefix is not None else os.environ.get("R2_PREFIX", "quant")
+        self.prefix = str(raw_prefix).strip().strip("/")
+        if not self.prefix or ".." in self.prefix:
+            raise ValueError(f"Invalid R2_PREFIX: {raw_prefix!r} (must be non-empty safe prefix)")
+        self.access_key_id = (access_key_id if access_key_id is not None else os.environ.get("R2_ACCESS_KEY_ID", "")).strip()
+        self.secret_access_key = (
+            secret_access_key if secret_access_key is not None else os.environ.get("R2_SECRET_ACCESS_KEY", "")
+        ).strip()
+        self.proxy = (proxy if proxy is not None else os.environ.get("R2_PROXY", "")).strip()
+        self.ttl_sec = float(ttl_sec)
+        self.maxsize = int(maxsize)
+        self._lock = threading.Lock()
+        self._cache: OrderedDict[str, Tuple[float, Any]] = OrderedDict()
+        self._s3 = None
+
+    def is_configured(self) -> bool:
+        return bool(self.account_id and self.bucket and self.access_key_id and self.secret_access_key)
+
+    def _full_key(self, rel_key: str) -> str:
+        clean = str(rel_key).replace("\\", "/").lstrip("/")
+        if not clean or ".." in clean.split("/"):
+            raise ValueError(f"Refusing unsafe R2 relative key: {rel_key!r}")
+        return f"{self.prefix}/{clean}"
+
+    def _client(self):
+        if self._s3 is None:
+            with self._lock:
+                if self._s3 is None:
+                    if not self.is_configured():
+                        raise RuntimeError("R2 credentials are not configured")
+                    cfg_kwargs: Dict[str, Any] = {
+                        "max_pool_connections": 16,
+                        "retries": {"max_attempts": 3, "mode": "standard"},
+                    }
+                    if self.proxy:
+                        cfg_kwargs["proxies"] = {"http": self.proxy, "https": self.proxy}
+                    self._s3 = boto3.client(
+                        "s3",
+                        endpoint_url=f"https://{self.account_id}.r2.cloudflarestorage.com",
+                        aws_access_key_id=self.access_key_id,
+                        aws_secret_access_key=self.secret_access_key,
+                        region_name="auto",
+                        config=Config(**cfg_kwargs),
+                    )
+        return self._s3
+
+    def _cache_get(self, key: str) -> Tuple[bool, Any]:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._cache.get(key)
+            if entry is None:
+                return False, None
+            exp, val = entry
+            if now >= exp:
+                self._cache.pop(key, None)
+                return False, None
+            self._cache.move_to_end(key)
+            return True, val
+
+    def _cache_set(self, key: str, val: Any) -> None:
+        exp = time.monotonic() + self.ttl_sec
+        with self._lock:
+            self._cache[key] = (exp, val)
+            self._cache.move_to_end(key)
+            while len(self._cache) > self.maxsize:
+                self._cache.popitem(last=False)
+
+    def invalidate(self, rel_key: Optional[str] = None) -> None:
+        with self._lock:
+            if rel_key is None:
+                self._cache.clear()
+            else:
+                self._cache.pop(f"bytes:{rel_key}", None)
+                self._cache.pop(f"bars:{rel_key}", None)
+                self._cache.pop(f"json:{rel_key}", None)
+
+    def put_bytes(self, rel_key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
+        full = self._full_key(rel_key)
+        self._client().put_object(Bucket=self.bucket, Key=full, Body=data, ContentType=content_type)
+        self.invalidate(rel_key)
+        return full
+
+    def get_bytes(self, rel_key: str) -> Optional[bytes]:
+        if not self.is_configured():
+            return None
+        full = self._full_key(rel_key)
+        try:
+            resp = self._client().get_object(Bucket=self.bucket, Key=full)
+            return resp["Body"].read()
+        except Exception as exc:
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+            if code in ("NoSuchKey", "404", "NotFound"):
+                return None
+            return None
+
+    def put_json(self, rel_key: str, obj: Any) -> str:
+        payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        return self.put_bytes(rel_key, payload, content_type="application/json; charset=utf-8")
+
+    def get_json(self, rel_key: str, fallback_local_path: Optional[str] = None) -> Tuple[Any, str]:
+        ck = f"json:{rel_key}"
+        hit, val = self._cache_get(ck)
+        if hit:
+            return val, "r2"
+
+        if self.is_configured():
+            raw = self.get_bytes(rel_key)
+            if raw is not None:
+                data = json.loads(raw.decode("utf-8"))
+                self._cache_set(ck, data)
+                return data, "r2"
+
+        if fallback_local_path and os.path.isfile(fallback_local_path):
+            with open(fallback_local_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data, "local"
+
+        return None, "missing"
+
+    def get_bars(self, symbol: str, tf: str = "1d", local_data_dir: Optional[str] = None) -> Tuple[List[Dict[str, Any]], str]:
+        rel = f"bars/{tf}/{symbol}.parquet"
+        ck = f"bars:{rel}"
+        hit, val = self._cache_get(ck)
+        if hit:
+            return val, "r2"
+
+        if self.is_configured():
+            raw = self.get_bytes(rel)
+            if raw is not None:
+                bars = parquet_bytes_to_bars(raw)
+                if bars:
+                    self._cache_set(ck, bars)
+                    return bars, "r2"
+
+        data_dir = local_data_dir or os.path.join(SCRIPT_DIR, "data")
+        csv_path = os.path.join(data_dir, f"{symbol}_{tf}.csv")
+        if os.path.isfile(csv_path):
+            bars = load_bars_csv_any_tf(csv_path, tf=tf)
+            return bars, "local"
+
+        return [], "missing"
+
+    def get_prefix_stats(self) -> Dict[str, Any]:
+        if not self.is_configured():
+            return {"connected": False, "objects": 0, "total_bytes": 0, "total_mb": 0.0, "manifest": None}
+        s3 = self._client()
+        paginator = s3.get_paginator("list_objects_v2")
+        count = 0
+        total_bytes = 0
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=f"{self.prefix}/"):
+            for obj in page.get("Contents", []):
+                count += 1
+                total_bytes += int(obj["Size"])
+        manifest, _src = self.get_json("reports/manifest.json")
+        return {
+            "connected": True,
+            "objects": count,
+            "total_bytes": total_bytes,
+            "total_mb": round(total_bytes / (1024 * 1024), 2),
+            "manifest": manifest,
+        }
+
+
+_SINGLETON_LOCK = threading.Lock()
+_SINGLETON_CLIENT: Optional[R2LakeClient] = None
+
+
+def get_r2_client(base_dir: Optional[str] = None) -> R2LakeClient:
+    global _SINGLETON_CLIENT
+    if _SINGLETON_CLIENT is None:
+        with _SINGLETON_LOCK:
+            if _SINGLETON_CLIENT is None:
+                load_dotenv_file(os.path.join(base_dir or SCRIPT_DIR, ".env"))
+                _SINGLETON_CLIENT = R2LakeClient()
+    return _SINGLETON_CLIENT

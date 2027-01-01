@@ -68,6 +68,20 @@ jobs:
       - name: Validate generated data
         run: python validate_latest_pull.py
 
+      - name: Sync Parquet Lake to Cloudflare R2 (optional)
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PREFIX: ${{ secrets.R2_PREFIX }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
+            python sync_r2_lake.py
+          else
+            echo "R2 secrets not configured; skipping R2 sync."
+          fi
+
       - name: Commit and push to data-sync branch
         run: |
           set -euo pipefail

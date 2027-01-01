@@ -9,3 +9,6 @@ data/
 node_modules/
 .DS_Store
 *.pyc
+*.db
+*.sqlite*
+workspace.db*

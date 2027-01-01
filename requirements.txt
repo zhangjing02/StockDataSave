@@ -11,3 +11,5 @@ requests
 jinja2
 aiofiles
 pydantic
+boto3
+pyarrow
