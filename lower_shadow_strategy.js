@@ -1118,6 +1118,7 @@
       ['medium', `中等优势 (${tierCnt['中等优势'] || 0})`],
       ['watch', `观察/样本不足 (${(tierCnt['观察(ATR基准)'] || 0) + (tierCnt['样本不足'] || 0)})`],
       ['stocks', '美股'],
+      ['cn_stocks', 'A股'],
       ['etfs', 'ETF'],
       ['crypto', '加密'],
     ].map(([k, label]) =>
@@ -1152,7 +1153,7 @@
     return `
       <section id="lsCatalogSection" class="ls-section-card">
         <div class="ls-card-head">
-          <h3>75 标的个股调参胜率总榜（胜率 × 频次均衡）</h3>
+          <h3>${allEntries.length} 标的个股调参胜率总榜（胜率 × 频次均衡）</h3>
           <span class="ls-tiny">中位频次 <b>${summary.median_signals_per_year ?? '--'} 次/年</b> · 中位4日上涨 <b>${summary.median_up_rate ?? '--'}%</b> vs 基准 <b>${summary.median_baseline_up_rate ?? '--'}%</b> · 中位样本外 <b>${summary.median_oos_up_rate ?? '--'}%</b> · 中位期望 <b>${pctStr(summary.median_expectancy || 0, 2)}</b></span>
         </div>
         <div class="ls-catalog-controls">
@@ -1299,6 +1300,9 @@
     const insiderUrl = `https://finance.yahoo.com/quote/${encodeURIComponent(sym)}/insider-transactions/`;
 
     const isCrypto = sym.includes('-');
+    const isCN = sym.toUpperCase().endsWith('.SS') || sym.toUpperCase().endsWith('.SZ');
+    const cnCode = sym.slice(0, 6);
+    const cnPrefix = sym.toUpperCase().endsWith('.SS') ? 'sh' : 'sz';
     const calEntry = getCalibratedEntry(sym);
     const sourceLabel = p.source === 'calibrated'
       ? '个股寻优校准'
@@ -1402,6 +1406,10 @@
         </div>
       </section>
 
+      ${(root.SectorComparisonModule && typeof root.SectorComparisonModule.renderStrategySectorCardHtml === 'function')
+        ? root.SectorComparisonModule.renderStrategySectorCardHtml(sym, bars, ev.triggers)
+        : ''}
+
       <!-- 3. Strategy x Chips Cross-Analysis -->
       <section class="ls-section-card">
         <div class="ls-card-head">
@@ -1447,9 +1455,13 @@
             <div class="ls-hard-links">
               ${isCrypto
                 ? '<span class="ls-tiny">加密货币：重点核对链上大额转入交易所、永续资金费率与成交量真伪。</span>'
-                : `<a href="${secUrl}" target="_blank" rel="noopener">SEC EDGAR 官方财报/10-K/8-K</a>
-                   <a href="${yfUrl}" target="_blank" rel="noopener">机构与股东持股</a>
-                   <a href="${insiderUrl}" target="_blank" rel="noopener">内部人买卖记录</a>`}
+                : isCN
+                  ? `<a href="https://quote.eastmoney.com/${cnPrefix}${cnCode}.html" target="_blank" rel="noopener">东方财富个股行情/资金流</a>
+                     <a href="http://www.cninfo.com.cn/new/fulltextSearch?keyWord=${encodeURIComponent(cnCode)}" target="_blank" rel="noopener">巨潮资讯官方公告/财报</a>
+                     <a href="https://xueqiu.com/S/${cnPrefix.toUpperCase()}${cnCode}" target="_blank" rel="noopener">雪球个股讨论与研报</a>`
+                  : `<a href="${secUrl}" target="_blank" rel="noopener">SEC EDGAR 官方财报/10-K/8-K</a>
+                     <a href="${yfUrl}" target="_blank" rel="noopener">机构与股东持股</a>
+                     <a href="${insiderUrl}" target="_blank" rel="noopener">内部人买卖记录</a>`}
             </div>
           </div>
         </div>

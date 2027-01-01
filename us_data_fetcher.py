@@ -194,6 +194,28 @@ class TiingoClient:
 tiingo_client = TiingoClient(TIINGO_API_KEYS)
 
 
+def is_cn_ticker(ticker):
+    return str(ticker).upper().endswith((".SS", ".SZ"))
+
+
+def cn_to_tencent_code(ticker):
+    t = str(ticker).upper().strip()
+    if t.endswith(".SS"):
+        return "sh" + t[:-3]
+    if t.endswith(".SZ"):
+        return "sz" + t[:-3]
+    return t.lower()
+
+
+def cn_to_eastmoney_secid(ticker):
+    t = str(ticker).upper().strip()
+    if t.endswith(".SS"):
+        return "1." + t[:-3]
+    if t.endswith(".SZ"):
+        return "0." + t[:-3]
+    return t
+
+
 def load_watchlist():
     try:
         if not os.path.exists(WATCHLIST_PATH):
@@ -206,13 +228,159 @@ def load_watchlist():
                     for item in category.get("items", []):
                         tickers.append(item["symbol"])
             elif isinstance(data, dict):
-                tickers = data.get("stocks", []) + data.get("etfs", []) + data.get("crypto", [])
+                tickers = (
+                    data.get("stocks", [])
+                    + data.get("cn_stocks", [])
+                    + data.get("etfs", [])
+                    + data.get("crypto", [])
+                )
 
-            seen = set()
-            return [x for x in tickers if not (x in seen or seen.add(x))]
+        # Include extra sector benchmark ETFs/indices so CI refreshes them automatically.
+        sector_map_path = os.path.join(SCRIPT_DIR, "sector_map.json")
+        if os.path.exists(sector_map_path):
+            try:
+                with open(sector_map_path, "r", encoding="utf-8") as sf:
+                    smap = json.load(sf)
+                    tickers.extend(list((smap.get("benchmarks") or {}).keys()))
+            except Exception as se:
+                safe_print(f"Warning loading sector_map.json benchmarks: {se}")
+
+        seen = set()
+        return [x for x in tickers if not (x in seen or seen.add(x))]
     except Exception as e:
         safe_print(f"Error loading watchlist: {e}")
         return ["SPY", "QQQ", "AAPL", "MSFT", "NVDA", "TSLA"]
+
+
+def fetch_via_tencent_cn(ticker, interval, start_dt=None):
+    """Fetch A-share/CN ETF bars from Tencent Finance (no key, qfq adjusted)."""
+    if not is_cn_ticker(ticker) or interval not in {"1d", "5m", "1m"}:
+        return None
+
+    code = cn_to_tencent_code(ticker)
+    headers = {"User-Agent": random.choice(USER_AGENTS), "Referer": "https://gu.qq.com/"}
+
+    try:
+        if interval == "1d":
+            now_dt = datetime.now()
+            end_str = (now_dt + timedelta(days=1)).strftime("%Y-%m-%d")
+            if start_dt is not None and (now_dt - start_dt).days < 700:
+                windows = [((start_dt - timedelta(days=10)).strftime("%Y-%m-%d"), end_str)]
+            else:
+                mid_dt = now_dt - timedelta(days=920)
+                windows = [
+                    ((now_dt - timedelta(days=1860)).strftime("%Y-%m-%d"), (mid_dt + timedelta(days=15)).strftime("%Y-%m-%d")),
+                    (mid_dt.strftime("%Y-%m-%d"), end_str),
+                ]
+
+            rows = []
+            for s_str, e_str in windows:
+                url = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+                resp = requests.get(url, params={"param": f"{code},day,{s_str},{e_str},640,qfq"}, headers=headers, timeout=15)
+                if resp.status_code != 200:
+                    continue
+                payload = (resp.json().get("data") or {}).get(code) or {}
+                batch = payload.get("qfqday") or payload.get("day") or []
+                rows.extend(batch)
+                time.sleep(0.15)
+
+            if not rows:
+                return None
+
+            records = []
+            for r in rows:
+                if len(r) < 6:
+                    continue
+                records.append(
+                    {
+                        "Date": pd.to_datetime(str(r[0])[:10]),
+                        "Open": float(r[1]),
+                        "Close": float(r[2]),
+                        "High": float(r[3]),
+                        "Low": float(r[4]),
+                        "Volume": float(r[5]) * 100.0,  # 手 -> 股
+                    }
+                )
+            return pd.DataFrame(records).set_index("Date") if records else None
+
+        # Intraday 1m / 5m via Tencent mkline (up to 320 bars)
+        tf_key = "m1" if interval == "1m" else "m5"
+        url = "https://ifzq.gtimg.cn/appstock/app/kline/mkline"
+        resp = requests.get(url, params={"param": f"{code},{tf_key},,320"}, headers=headers, timeout=15)
+        if resp.status_code != 200:
+            return None
+        payload = (resp.json().get("data") or {}).get(code) or {}
+        rows = payload.get(tf_key) or []
+        if not rows:
+            return None
+
+        records = []
+        for r in rows:
+            if len(r) < 6:
+                continue
+            dt_raw = str(r[0]).strip()
+            records.append(
+                {
+                    "Date": pd.to_datetime(dt_raw, format="%Y%m%d%H%M"),
+                    "Open": float(r[1]),
+                    "Close": float(r[2]),
+                    "High": float(r[3]),
+                    "Low": float(r[4]),
+                    "Volume": float(r[5]) * 100.0,
+                }
+            )
+        return pd.DataFrame(records).set_index("Date") if records else None
+    except Exception as e:
+        safe_print(f"    [Tencent CN] Error for {ticker} ({interval}): {e}")
+        return None
+
+
+def fetch_via_eastmoney_cn(ticker, interval):
+    """Fallback A-share/CN ETF bars from Eastmoney push2his (qfq adjusted)."""
+    if not is_cn_ticker(ticker):
+        return None
+    klt_map = {"1d": "101", "5m": "5", "1m": "1"}
+    if interval not in klt_map:
+        return None
+
+    secid = cn_to_eastmoney_secid(ticker)
+    url = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+    params = {
+        "secid": secid,
+        "fields1": "f1,f2,f3,f4,f5,f6",
+        "fields2": "f51,f52,f53,f54,f55,f56",
+        "klt": klt_map[interval],
+        "fqt": "1",
+        "end": "20500101",
+        "lmt": "1500",
+    }
+    headers = {"User-Agent": random.choice(USER_AGENTS)}
+    try:
+        resp = requests.get(url, params=params, headers=headers, timeout=12)
+        if resp.status_code != 200:
+            return None
+        klines = ((resp.json().get("data") or {}).get("klines")) or []
+        if not klines:
+            return None
+        records = []
+        for line in klines:
+            parts = str(line).split(",")
+            if len(parts) < 6:
+                continue
+            records.append(
+                {
+                    "Date": pd.to_datetime(parts[0]),
+                    "Open": float(parts[1]),
+                    "Close": float(parts[2]),
+                    "High": float(parts[3]),
+                    "Low": float(parts[4]),
+                    "Volume": float(parts[5]) * 100.0,
+                }
+            )
+        return pd.DataFrame(records).set_index("Date") if records else None
+    except Exception as e:
+        safe_print(f"    [Eastmoney CN] Error for {ticker} ({interval}): {e}")
+        return None
 
 
 def fetch_via_binance(ticker, interval, start_dt=None):
@@ -705,6 +873,18 @@ def fetch_data(ticker, interval, period, force=False):
                 df = _fetch_from_yfinance(ticker, interval, period)
                 if df is not None and not df.empty:
                     source = "yfinance"
+        elif is_cn_ticker(ticker):
+            df = fetch_via_tencent_cn(ticker, interval, start_dt=start_dt)
+            if df is not None and not df.empty:
+                source = "Tencent CN"
+            if df is None or df.empty:
+                df = fetch_via_eastmoney_cn(ticker, interval)
+                if df is not None and not df.empty:
+                    source = "Eastmoney CN"
+            if df is None or df.empty:
+                df = _fetch_from_yfinance(ticker, interval, period)
+                if df is not None and not df.empty:
+                    source = "yfinance"
         else:
             df = fetch_via_alpaca(ticker, interval, start_dt=start_dt)
             if df is not None and not df.empty:
@@ -787,6 +967,40 @@ def fetch_market_info(tickers):
     for ticker in tickers:
         if "-" in ticker:
             market_info[ticker] = {"floatShares": None, "type": "crypto"}
+            continue
+
+        if is_cn_ticker(ticker):
+            try:
+                code = cn_to_tencent_code(ticker)
+                resp = requests.get(f"https://qt.gtimg.cn/q={code}", timeout=10)
+                text = resp.content.decode("gbk", errors="ignore")
+                parts = text.split("~")
+                if len(parts) > 45:
+                    price = float(parts[3]) if parts[3] else 0.0
+                    circ_mcap_yi = float(parts[44]) if parts[44] else 0.0
+                    total_mcap_yi = float(parts[45]) if parts[45] else 0.0
+                    float_shares = int((circ_mcap_yi * 1e8) / price) if price > 0 and circ_mcap_yi > 0 else None
+                    total_shares = int((total_mcap_yi * 1e8) / price) if price > 0 and total_mcap_yi > 0 else None
+                    is_cn_etf = ticker.startswith(("51", "56", "58", "15", "000"))
+                    market_info[ticker] = {
+                        "floatShares": float_shares,
+                        "totalShares": total_shares,
+                        "shortName": parts[1],
+                        "type": "cn_etf" if is_cn_etf else "cn_stock",
+                        "currency": "CNY",
+                        "last_update": datetime.now().strftime("%Y-%m-%d"),
+                    }
+                    safe_print(f"  [Tencent CN] Info for {ticker}: {parts[1]} floatShares={float_shares}")
+                    continue
+            except Exception as e:
+                safe_print(f"  [Tencent CN] Error fetching info for {ticker}: {e}")
+            if ticker not in market_info:
+                market_info[ticker] = {
+                    "floatShares": None,
+                    "type": "cn_stock",
+                    "currency": "CNY",
+                    "last_update": datetime.now().strftime("%Y-%m-%d"),
+                }
             continue
 
         if ticker in market_info and "last_update" in market_info[ticker]:

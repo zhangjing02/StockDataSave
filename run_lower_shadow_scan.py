@@ -82,7 +82,7 @@ def load_watchlist(watchlist_path: str) -> Tuple[List[str], Dict[str, str]]:
     seen = set()
 
     if isinstance(data, dict):
-        for cat in ("stocks", "etfs", "crypto"):
+        for cat in ("stocks", "cn_stocks", "etfs", "crypto"):
             for raw in data.get(cat, []) or []:
                 sym = str(raw).strip()
                 if sym and sym not in seen:
@@ -548,7 +548,7 @@ def dedup_preserve(values: List[float]) -> List[float]:
 
 
 def optimize_symbol(symbol: str, category: str, bars: List[Dict[str, Any]]) -> Dict[str, Any]:
-    bars_per_year = 365.0 if "-" in symbol else 252.0
+    bars_per_year = 365.0 if "-" in symbol else (242.0 if symbol.upper().endswith((".SS", ".SZ")) else 252.0)
     n_bars = len(bars)
     atr_pct = compute_atr_pct(bars, 20)
     hist_atr_pct = compute_hist_atr_pct(bars, 20)
@@ -1712,7 +1712,7 @@ def build_strategy_eval_report(
             continue
         total_symbols += 1
         latest_dates.append(bars[-1]["date"])
-        bars_per_year = 365.0 if "-" in sym else 252.0
+        bars_per_year = 365.0 if "-" in sym else (242.0 if sym.upper().endswith((".SS", ".SZ")) else 252.0)
         total_ticker_years += max(0.0, (len(bars) - 20) / bars_per_year)
 
         entry = catalog_symbols.get(sym) or {}

@@ -36,7 +36,7 @@
           <!-- Sidebar Tab Switcher (click or press Tab key) -->
           <div id="sidebarTabs" class="sidebar-mode-tabs">
             <button type="button" class="sb-tab active" data-sb-tab="watchlist" onclick="switchSidebarTab('watchlist')" title="按 Tab 键快速切换">
-              <i class="fas fa-list"></i> 自选 <span id="wlTotalCount" class="wl-count">75</span>
+              <i class="fas fa-list"></i> 自选 <span id="wlTotalCount" class="wl-count">77</span>
             </button>
             <button type="button" class="sb-tab" data-sb-tab="controls" onclick="switchSidebarTab('controls')" title="按 Tab 键快速切换">
               <i class="fas fa-sliders-h"></i> 菜单与指标
@@ -48,6 +48,7 @@
             <div id="watchlistPanel" class="sidebar-watchlist">
               <div class="wl-tabs" id="wlTabs">
                 <button type="button" class="wl-tab active" data-cat="stocks" onclick="switchWatchlistCategory('stocks')">美股 <span class="wl-tab-cnt" id="cnt-stocks">54</span></button>
+                <button type="button" class="wl-tab" data-cat="cn_stocks" onclick="switchWatchlistCategory('cn_stocks')">A股 <span class="wl-tab-cnt" id="cnt-cn_stocks">2</span></button>
                 <button type="button" class="wl-tab" data-cat="etfs" onclick="switchWatchlistCategory('etfs')">ETF <span class="wl-tab-cnt" id="cnt-etfs">11</span></button>
                 <button type="button" class="wl-tab" data-cat="crypto" onclick="switchWatchlistCategory('crypto')">加密 <span class="wl-tab-cnt" id="cnt-crypto">10</span></button>
               </div>
@@ -212,6 +213,10 @@
                  <label class="ma-pill"><input type="checkbox" onchange="toggleMA(120, this.checked)"><span>M120</span></label>
                  <label class="ma-pill"><input type="checkbox" onchange="toggleMA(250, this.checked)"><span>M250</span></label>
                </div>
+               <label class="sector-toggle-pill" title="在K线图上实时叠加所属行业板块对比曲线">
+                 <input type="checkbox" id="toggleSectorOverlayBtn" checked onchange="toggleSectorOverlay(this.checked)">
+                 <span><i class="fas fa-layer-group"></i> 板块对比</span>
+               </label>
                <div class="trade-btns">
                  <button class="btn btn-buy">BUY</button>
                  <button class="btn btn-sell">SELL</button>
@@ -219,6 +224,7 @@
             </div>
           </div>
 
+              <div id="sectorLiveStrip" class="sector-live-strip" style="display:none;"></div>
               <div id="lsQuickStrip" class="ls-quick-strip" style="display:none;"></div>
               <div id="chartContainer"></div>
               <div id="indicatorPanes"></div>
@@ -406,6 +412,7 @@ results = on_calculate(df)
       </main>
     </div>
   </div>
+  <script src="sector_comparison.js"></script>
   <script src="lower_shadow_strategy.js"></script>
   <script src="strategy_eval.js"></script>
   <script src="app.js"></script>

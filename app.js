@@ -19,6 +19,9 @@ const CONFIG = {
     'HBM','SCCO','BZFD','BYND','LULU','DPZ','LLY','LEGN',
     'HUYA','DOYU','TAL','ZH','LI','FFAI'
   ],
+  cn_stocks: [
+    '600570.SS', '600111.SS'
+  ],
   etfs: [
     'SPY','QQQ','IWM','SMH','ARKK','UVXY','KWEB','SOXS',
     'IGV','ARKG','ARKQ'
@@ -46,6 +49,7 @@ const CONFIG = {
     'BZFD':'BuzzFeed', 'BYND':'Beyond Meat', 'LULU':'Lululemon', 'DPZ':'Domino\'s', 
     'LLY':'Eli Lilly', 'LEGN':'Legend Biotech', 'HUYA':'HUYA', 'DOYU':'DouYu', 
     'TAL':'TAL Education', 'ZH':'Zhihu', 'LI':'Li Auto', 'FFAI':'Faraday Future',
+    '600570.SS':'恒生电子 (600570)', '600111.SS':'北方稀土 (600111)',
     'SPY':'S&P 500 ETF', 'QQQ':'Nasdaq 100 ETF', 'IWM':'Russell 2000 ETF',
     'SMH':'Semiconductor ETF', 'ARKK':'ARK Innovation ETF',
     'UVXY':'VIX ETF 1.5x', 'KWEB':'China Internet ETF', 'SOXS':'Semiconductor Bear',
@@ -130,6 +134,9 @@ function bootstrap() {
   if (window.StrategyEvalModule && typeof window.StrategyEvalModule.initRemoteReport === 'function') {
     window.StrategyEvalModule.initRemoteReport();
   }
+  if (window.SectorComparisonModule && typeof window.SectorComparisonModule.initSectorMap === 'function') {
+    window.SectorComparisonModule.initSectorMap();
+  }
   loadMarketInfo().then(() => {
       loadChartData(state.symbol, state.tf);
   });
@@ -178,7 +185,8 @@ function renderSearchDropdown(query = '') {
   dd.style.display = 'block';
 
   const categories = [
-    { id: 'stocks', label: '热门股票' },
+    { id: 'stocks', label: '热门美股' },
+    { id: 'cn_stocks', label: 'A股跟踪' },
     { id: 'etfs', label: '精选 ETF' },
     { id: 'crypto', label: '加密货币' }
   ];
@@ -267,6 +275,7 @@ document.addEventListener('keydown', (e) => {
 // ── Persistent Watchlist Panel ───────────────────────────
 function getSymbolCategory(sym) {
   if ((CONFIG.stocks || []).includes(sym)) return 'stocks';
+  if ((CONFIG.cn_stocks || []).includes(sym)) return 'cn_stocks';
   if ((CONFIG.etfs || []).includes(sym)) return 'etfs';
   if ((CONFIG.crypto || []).includes(sym)) return 'crypto';
   return state.wlCategory;
@@ -287,13 +296,16 @@ function renderWatchlist() {
   if (!container) return;
 
   const stocks = CONFIG.stocks || [];
+  const cnStocks = CONFIG.cn_stocks || [];
   const etfs = CONFIG.etfs || [];
   const crypto = CONFIG.crypto || [];
 
   const totalEl = document.getElementById('wlTotalCount');
-  if (totalEl) totalEl.textContent = String(stocks.length + etfs.length + crypto.length);
+  if (totalEl) totalEl.textContent = String(stocks.length + cnStocks.length + etfs.length + crypto.length);
   const cStocks = document.getElementById('cnt-stocks');
   if (cStocks) cStocks.textContent = String(stocks.length);
+  const cCn = document.getElementById('cnt-cn_stocks');
+  if (cCn) cCn.textContent = String(cnStocks.length);
   const cEtfs = document.getElementById('cnt-etfs');
   if (cEtfs) cEtfs.textContent = String(etfs.length);
   const cCrypto = document.getElementById('cnt-crypto');
@@ -308,6 +320,7 @@ function renderWatchlist() {
   if (q) {
     [
       { list: stocks, tag: '美股' },
+      { list: cnStocks, tag: 'A股' },
       { list: etfs, tag: 'ETF' },
       { list: crypto, tag: '加密' }
     ].forEach(group => {
@@ -690,6 +703,9 @@ async function loadChartData(symbol, tf) {
     }
     if (window.StrategyEvalModule) {
       await window.StrategyEvalModule.onSymbolDataLoaded(symbol, fetchTf, data);
+    }
+    if (window.SectorComparisonModule) {
+      await window.SectorComparisonModule.onSymbolDataLoaded(chart, symbol, fetchTf, data);
     }
 
   } catch (e) {
@@ -1501,7 +1517,9 @@ function updateStats(sym, data) {
   const chg = (((last.close - prevClose) / prevClose) * 100).toFixed(2);
   const isUp = last.close >= prevClose;
   
-  const priceStr = '$' + (last.close || 0).toFixed(last.close < 1 ? 4 : 2);
+  const isCN = String(sym || '').toUpperCase().endsWith('.SS') || String(sym || '').toUpperCase().endsWith('.SZ');
+  const currency = isCN ? '¥' : '$';
+  const priceStr = currency + (last.close || 0).toFixed(last.close < 1 ? 4 : 2);
   const chgStr = `${isUp?'+':''}${chg}%`;
 
   // Update Top Stats Cards
@@ -1513,8 +1531,8 @@ function updateStats(sym, data) {
   }
   
   setStat('qChg', chgStr, isUp ? 'up' : 'down');
-  setStat('qHigh', '$' + (Math.max(...data.map(d=>d.high||0)) || 0).toFixed(2));
-  setStat('qLow',  '$' + (Math.min(...data.map(d=>d.low||0)) || 0).toFixed(2));
+  setStat('qHigh', currency + (Math.max(...data.map(d=>d.high||0)) || 0).toFixed(2));
+  setStat('qLow',  currency + (Math.min(...data.map(d=>d.low||0)) || 0).toFixed(2));
   
   // Sync with main header (redundant but safe)
   const headerName = document.getElementById('headerSymbolName');
@@ -1922,6 +1940,12 @@ function syncChartMarkers() {
   }
   merged.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
   try { candleSeries.setMarkers(merged); } catch (e) {}
+}
+
+function toggleSectorOverlay(checked) {
+  if (window.SectorComparisonModule) {
+    window.SectorComparisonModule.setOverlayEnabled(checked);
+  }
 }
 
 function toggleLowerShadowOverlay(checked) {

@@ -8,6 +8,9 @@
     "HBM", "SCCO", "BZFD", "BYND", "LULU", "DPZ", "LLY", "LEGN",
     "HUYA", "DOYU", "TAL", "ZH", "LI", "FFAI"
   ],
+  "cn_stocks": [
+    "600570.SS", "600111.SS"
+  ],
   "etfs": [
     "SPY", "QQQ", "IWM", "SMH", "ARKK", "SOXS", "UVXY", "KWEB",
     "IGV", "ARKG", "ARKQ"

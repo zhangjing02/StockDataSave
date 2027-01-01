@@ -859,14 +859,14 @@
         <div>
           <h2>
             <button type="button" class="btn btn-sm btn-outline" onclick="switchMainTab('chart')"><i class="fas fa-arrow-left"></i> 返回图表</button>
-            历史预测统计 · ${isAll ? '全市场 75 标的汇总' : escapeHtml(sym)}
+            历史预测统计 · ${isAll ? `全市场 ${report.total_symbols || 77} 标的汇总` : escapeHtml(sym)}
           </h2>
           <div class="ls-tiny">统一验证窗口：信号发出后 <b>4 个交易日</b>（无未来函数）· 数据截至 <b>${escapeHtml(report.scan_date || '--')}</b> · 口径：命中 = 收涨且盘中冲高超目标涨幅；部分 = 只满足其一。</div>
         </div>
         <div class="ls-header-btns">
           <div class="se-scope-tabs">
             <button type="button" class="ls-mini-tab ${!isAll ? 'active' : ''}" onclick="window.StrategyEvalModule.setScope('symbol')">当前标的 (${escapeHtml(sym)})</button>
-            <button type="button" class="ls-mini-tab ${isAll ? 'active' : ''}" onclick="window.StrategyEvalModule.setScope('all75')" ${runtime.remoteReport ? '' : 'disabled'}>全市场 75 标的汇总</button>
+            <button type="button" class="ls-mini-tab ${isAll ? 'active' : ''}" onclick="window.StrategyEvalModule.setScope('all75')" ${runtime.remoteReport ? '' : 'disabled'}>全市场 ${runtime.remoteReport ? (runtime.remoteReport.total_symbols || 77) : 77} 标的汇总</button>
           </div>
           <button type="button" class="btn btn-sm btn-outline" onclick="switchMainTab('lowerShadow')">前往长下影调参</button>
         </div>
@@ -930,6 +930,10 @@
         </div>
         <div class="se-takeaway-box">${takeaways}</div>
       </section>
+
+      ${(!isAll && root.SectorComparisonModule && typeof root.SectorComparisonModule.renderStrategySectorCardHtml === 'function')
+        ? root.SectorComparisonModule.renderStrategySectorCardHtml(sym, runtime.dailyBars || [], null)
+        : ''}
 
       <!-- Section C: Historical Prediction Hit/Miss Ledger -->
       <section class="ls-section-card">

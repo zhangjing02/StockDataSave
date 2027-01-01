@@ -83,6 +83,7 @@ def _load_watchlist(watchlist_path):
     tickers = []
     if isinstance(data, dict):
         tickers.extend(data.get("stocks", []))
+        tickers.extend(data.get("cn_stocks", []))
         tickers.extend(data.get("etfs", []))
         tickers.extend(data.get("crypto", []))
     elif isinstance(data, list):
@@ -205,6 +206,12 @@ def _get_lag_limit(interval, ticker, default_map):
     # Crypto intraday feeds can lag behind stock intraday feeds by a few days.
     if interval in {"1m", "5m"} and "-" in ticker:
         return max(default_map[interval], 7)
+    # A-share feeds follow Chinese trading holidays and Tencent mkline window.
+    if str(ticker).upper().endswith((".SS", ".SZ")):
+        if interval == "1wk":
+            return max(default_map[interval], 16)
+        if interval in {"1m", "5m", "1d"}:
+            return max(default_map[interval], 12)
     return default_map[interval]
 
 
