@@ -66,6 +66,7 @@
               <div class="nav-item active" onclick="switchMainTab('chart')"><i class="fas fa-chart-line"></i> 行情中心</div>
               <div class="nav-item" onclick="switchMainTab('lab')"><i class="fas fa-flask"></i> 策略实验室 <span class="badge">PRO</span></div>
               <div class="nav-item" onclick="switchMainTab('lowerShadow')"><i class="fas fa-anchor"></i> 长下影研究 <span class="badge">NEW</span></div>
+              <div class="nav-item" onclick="switchMainTab('eval')"><i class="fas fa-clipboard-check"></i> 预测复盘统计 <span class="badge">STAT</span></div>
               <div class="nav-item" onclick="switchMainTab('news')"><i class="fas fa-newspaper"></i> 财经新闻</div>
             </nav>
 
@@ -156,6 +157,9 @@
              <span id="headerSymbolName" class="header-ticker">Apple Inc. (AAPL)</span>
           </div>
           <div class="header-right">
+            <button type="button" id="evalCenterBtn" class="header-pill-btn" onclick="switchMainTab('eval')" title="查看历史预测命中/失败统计与多策略行情对比">
+              <i class="fas fa-clipboard-check"></i> 预测复盘
+            </button>
             <i class="far fa-user-circle"></i>
             <button type="button" id="lsBellBtn" class="header-bell-btn" onclick="openLowerShadowAlerts()" title="查看每日长下影入场雷达与自动复盘">
               <i class="far fa-bell"></i>
@@ -384,6 +388,9 @@ results = on_calculate(df)
           <!-- Lower Shadow Strategy Research Tab -->
           <div id="tabLowerShadow" class="chart-tab-content lower-shadow-page" style="display:none;"></div>
 
+          <!-- Historical Prediction Evaluation & Multi-Strategy Tab -->
+          <div id="tabEval" class="chart-tab-content strategy-eval-page" style="display:none;"></div>
+
           <!-- News Content Tab -->
           <div id="tabNews" class="chart-tab-content" style="display:none;">
             <div class="news-container">
@@ -400,6 +407,7 @@ results = on_calculate(df)
     </div>
   </div>
   <script src="lower_shadow_strategy.js"></script>
+  <script src="strategy_eval.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

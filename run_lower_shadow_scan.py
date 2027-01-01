@@ -1200,11 +1200,649 @@ def run_daily_scan(
     return payload
 
 
+STRATEGY_DEFS: List[Dict[str, str]] = [
+    {
+        "id": "ls_calibrated",
+        "name": "长下影·个股校准",
+        "short_name": "长下影校准",
+        "description": "按个股 ATR 波动率寻优的长下影线超跌承接策略。",
+    },
+    {
+        "id": "ls_volume",
+        "name": "长下影+放量承接",
+        "short_name": "长下影+放量",
+        "description": "长下影校准信号基础上叠加 5 日量比 ≥ 1.3。",
+    },
+    {
+        "id": "ls_below_ma20",
+        "name": "长下影+MA20下方",
+        "short_name": "长下影+均线下",
+        "description": "长下影校准信号基础上要求收盘价低于 MA20。",
+    },
+    {
+        "id": "boll_oversold",
+        "name": "布林下轨超跌反弹",
+        "short_name": "BOLL超跌",
+        "description": "收盘触及 BOLL(20,2) 下轨下方且收阳、前5日跌幅 ≤ -3%。",
+    },
+    {
+        "id": "rsi_reversal",
+        "name": "RSI(14)超卖拐头",
+        "short_name": "RSI拐头",
+        "description": "前一日 Wilder RSI(14) < 30 且当日 RSI 向上拐头。",
+    },
+    {
+        "id": "macd_golden",
+        "name": "MACD金叉启动",
+        "short_name": "MACD金叉",
+        "description": "DIF(12,26) 上穿 DEA(9) 形成金叉。",
+    },
+    {
+        "id": "czsc_bottom_fx",
+        "name": "缠论底分型确认",
+        "short_name": "底分型确认",
+        "description": "三K线底分型确认收阳且前5日跌幅 ≤ -2%（无未来函数）。",
+    },
+]
+
+TREND_LABELS = {"bull": "上升趋势", "sideways": "震荡行情", "bear": "下跌趋势"}
+VOL_LABELS = {"high_vol": "高波动", "normal_vol": "常态波动", "low_vol": "低波动"}
+POS_LABELS = {"low_pos": "低位区", "mid_pos": "中位区", "high_pos": "高位区"}
+
+
+def classify_regimes(bars: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """Strictly causal market regime labels using only bars <= i."""
+    n = len(bars)
+    if n == 0:
+        return []
+
+    closes = [b["close"] for b in bars]
+    highs = [b["high"] for b in bars]
+    lows = [b["low"] for b in bars]
+
+    tr_pct = [0.0] * n
+    atr20 = [0.0] * n
+    tr_sum = 0.0
+    for i in range(1, n):
+        prev_c = closes[i - 1]
+        if prev_c > 0:
+            tr = max(highs[i] - lows[i], abs(highs[i] - prev_c), abs(lows[i] - prev_c))
+            tr_pct[i] = (tr / prev_c) * 100.0
+        tr_sum += tr_pct[i]
+        if i > 20:
+            tr_sum -= tr_pct[i - 20]
+        cnt = min(i, 20)
+        atr20[i] = tr_sum / cnt if cnt > 0 else 0.0
+
+    regimes: List[Dict[str, str]] = []
+    c_sum20 = 0.0
+    c_sum60 = 0.0
+    for i in range(n):
+        c = closes[i]
+        c_sum20 += c
+        if i >= 20:
+            c_sum20 -= closes[i - 20]
+        ma20 = c_sum20 / min(i + 1, 20)
+
+        c_sum60 += c
+        if i >= 60:
+            c_sum60 -= closes[i - 60]
+        ma60 = c_sum60 / min(i + 1, 60)
+
+        if i >= 59:
+            if c >= ma60 and ma20 > ma60:
+                trend = "bull"
+            elif c < ma60 and ma20 < ma60:
+                trend = "bear"
+            else:
+                trend = "sideways"
+        else:
+            if c > ma20 * 1.02:
+                trend = "bull"
+            elif c < ma20 * 0.98:
+                trend = "bear"
+            else:
+                trend = "sideways"
+
+        if i >= 20:
+            hist_start = max(20, i - 250)
+            hist_slice = atr20[hist_start : i + 1]
+            ref_atr = median(hist_slice) if hist_slice else atr20[i]
+            if ref_atr > 0 and atr20[i] > ref_atr * 1.20:
+                vol = "high_vol"
+            elif ref_atr > 0 and atr20[i] < ref_atr * 0.80:
+                vol = "low_vol"
+            else:
+                vol = "normal_vol"
+        else:
+            vol = "normal_vol"
+
+        pos_start = max(0, i - 119)
+        win_c = closes[pos_start : i + 1]
+        rank_cnt = sum(1 for x in win_c if x <= c)
+        pct_rank = (rank_cnt / len(win_c)) * 100.0 if win_c else 50.0
+        if pct_rank <= 33.3:
+            pos = "low_pos"
+        elif pct_rank >= 66.7:
+            pos = "high_pos"
+        else:
+            pos = "mid_pos"
+
+        regimes.append({"trend": trend, "vol": vol, "pos": pos})
+
+    return regimes
+
+
+def _compute_wilder_rsi(closes: List[float], period: int = 14) -> List[Optional[float]]:
+    n = len(closes)
+    out: List[Optional[float]] = [None] * n
+    if n <= period:
+        return out
+    gains = 0.0
+    losses = 0.0
+    for i in range(1, period + 1):
+        diff = closes[i] - closes[i - 1]
+        if diff >= 0:
+            gains += diff
+        else:
+            losses -= diff
+    avg_gain = gains / period
+    avg_loss = losses / period
+    out[period] = 100.0 if avg_loss == 0 else (100.0 - 100.0 / (1.0 + avg_gain / avg_loss))
+    for i in range(period + 1, n):
+        diff = closes[i] - closes[i - 1]
+        gain = diff if diff >= 0 else 0.0
+        loss = -diff if diff < 0 else 0.0
+        avg_gain = (avg_gain * (period - 1) + gain) / period
+        avg_loss = (avg_loss * (period - 1) + loss) / period
+        out[i] = 100.0 if avg_loss == 0 else (100.0 - 100.0 / (1.0 + avg_gain / avg_loss))
+    return out
+
+
+def _compute_macd(closes: List[float]) -> Tuple[List[Optional[float]], List[Optional[float]]]:
+    n = len(closes)
+    dif: List[Optional[float]] = [None] * n
+    dea: List[Optional[float]] = [None] * n
+    if n < 34:
+        return dif, dea
+
+    k12 = 2.0 / 13.0
+    k26 = 2.0 / 27.0
+    k9 = 2.0 / 10.0
+    ema12 = closes[0]
+    ema26 = closes[0]
+    dea_val = 0.0
+    for i in range(n):
+        if i > 0:
+            ema12 = (closes[i] - ema12) * k12 + ema12
+            ema26 = (closes[i] - ema26) * k26 + ema26
+        if i >= 25:
+            d = ema12 - ema26
+            dif[i] = d
+            if i == 25:
+                dea_val = d
+            else:
+                dea_val = (d - dea_val) * k9 + dea_val
+            if i >= 33:
+                dea[i] = dea_val
+    return dif, dea
+
+
+def build_attribution(
+    outcome: str,
+    trend: str,
+    fwd_ret: Optional[float],
+    max_gain: Optional[float],
+    broke_low: bool,
+    stop_adj: Optional[float],
+    days_left: int = 0,
+) -> str:
+    trend_label = TREND_LABELS.get(trend, trend)
+    if outcome == "pending":
+        return f"验证进行中，距到期还剩 {days_left} 个交易日"
+    fr = fwd_ret or 0.0
+    mg = max_gain or 0.0
+    sr = stop_adj or 0.0
+    if outcome == "hit":
+        if broke_low:
+            return f"盘中曾破低点但随后收复，4日收涨 {fr:+.2f}%（最高 {mg:+.2f}%）"
+        return f"守住信号日低点，4日收涨 {fr:+.2f}% 且盘中冲高 {mg:+.2f}%"
+    if outcome == "partial":
+        if fr <= 0:
+            return f"盘中冲高 {mg:+.2f}% 达标但收盘回落至 {fr:+.2f}%"
+        return f"4日温和收涨 {fr:+.2f}% 但未达盘中目标涨幅（最高 {mg:+.2f}%）"
+    if broke_low:
+        return f"窗口内跌破信号日低点，{trend_label}承接失败（收 {fr:+.2f}%，止损参考 {sr:+.2f}%）"
+    return f"未破低但反弹乏力，4日收 {fr:+.2f}%（最高 {mg:+.2f}%）"
+
+
+def evaluate_all_strategies_for_symbol(
+    symbol: str,
+    bars: List[Dict[str, Any]],
+    ls_params: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Evaluate all 7 causal strategies + unconditional baselines on a symbol."""
+    p = {**DEFAULT_PARAMS, **(ls_params or {})}
+    h_days = max(1, int(js_round(float(p["verifyDays"]), 0) or 4))
+    lookback = max(1, int(js_round(float(p["dropLookback"]), 0) or 5))
+    target_gain = float(p["targetMaxGain"])
+    ratio_min = float(p["shadowRatioMin"])
+    len_min = float(p["shadowLenMin"])
+    drop_max = float(p["dropMaxPct"])
+
+    n = len(bars)
+    start_idx = max(lookback + 1, 20)
+    empty_base = {"n": 0, "up": 0, "gain": 0, "sumRet": 0.0}
+    if n <= start_idx:
+        return {"bars": n, "baseline": empty_base, "baselineByRegime": {}, "predictions": [], "byStrategy": {}}
+
+    closes = [b["close"] for b in bars]
+    opens = [b["open"] for b in bars]
+    highs = [b["high"] for b in bars]
+    lows = [b["low"] for b in bars]
+    vols = [b["volume"] for b in bars]
+
+    regimes = classify_regimes(bars)
+    rsi14 = _compute_wilder_rsi(closes, 14)
+    dif, dea = _compute_macd(closes)
+
+    base_all = {"n": 0, "up": 0, "gain": 0, "sumRet": 0.0}
+    base_reg: Dict[str, Dict[str, Dict[str, Any]]] = {
+        "trend": {k: dict(empty_base) for k in ("bull", "sideways", "bear")},
+        "vol": {k: dict(empty_base) for k in ("high_vol", "normal_vol", "low_vol")},
+        "pos": {k: dict(empty_base) for k in ("low_pos", "mid_pos", "high_pos")},
+    }
+
+    strat_map: Dict[str, List[Dict[str, Any]]] = {sd["id"]: [] for sd in STRATEGY_DEFS}
+    strat_name_map = {sd["id"]: sd["name"] for sd in STRATEGY_DEFS}
+    all_preds: List[Dict[str, Any]] = []
+
+    for i in range(start_idx, n):
+        b = bars[i]
+        reg = regimes[i]
+        prev_c = closes[i - 1]
+        base_c_lb = closes[i - 1 - lookback]
+        base_c_5 = closes[i - 6]
+        if prev_c <= 0 or base_c_lb <= 0 or base_c_5 <= 0:
+            continue
+
+        # Forward window (shared across all strategies)
+        has_fwd = i + h_days < n
+        fwd_r: Optional[float] = None
+        gain_r: Optional[float] = None
+        stop_r: Optional[float] = None
+        broke_low = False
+        outcome = "pending"
+        days_left = max(0, (i + h_days) - (n - 1))
+
+        if has_fwd:
+            raw_fwd = ((closes[i + h_days] / closes[i]) - 1.0) * 100.0
+            max_h = closes[i]
+            min_l = math.inf
+            for k in range(i + 1, i + h_days + 1):
+                if highs[k] > max_h:
+                    max_h = highs[k]
+                if lows[k] < min_l:
+                    min_l = lows[k]
+            raw_gain = ((max_h / closes[i]) - 1.0) * 100.0
+
+            base_all["n"] += 1
+            if raw_fwd > 0:
+                base_all["up"] += 1
+            if raw_gain > target_gain:
+                base_all["gain"] += 1
+            base_all["sumRet"] += raw_fwd
+
+            for dim in ("trend", "vol", "pos"):
+                slot = base_reg[dim][reg[dim]]
+                slot["n"] += 1
+                if raw_fwd > 0:
+                    slot["up"] += 1
+                if raw_gain > target_gain:
+                    slot["gain"] += 1
+                slot["sumRet"] += raw_fwd
+
+            fwd_r = round2(raw_fwd)
+            gain_r = round2(raw_gain)
+            broke_low = min_l < lows[i]
+            stop_r = round2(((lows[i] / closes[i]) - 1.0) * 100.0) if broke_low else fwd_r
+            is_up = fwd_r > 0
+            is_gain = gain_r > target_gain
+            if is_up and is_gain:
+                outcome = "hit"
+            elif is_up or is_gain:
+                outcome = "partial"
+            else:
+                outcome = "miss"
+
+        # Common features
+        rng = highs[i] - lows[i]
+        lower_len = max(0.0, min(opens[i], closes[i]) - lows[i])
+        sr = (lower_len / rng) * 100.0 if rng > 0 else 0.0
+        sl_pct = (lower_len / prev_c) * 100.0
+        prior_drop_lb = ((prev_c / base_c_lb) - 1.0) * 100.0
+        prior_drop_5 = ((prev_c / base_c_5) - 1.0) * 100.0
+        avg_vol5 = sum(vols[i - 5 : i]) / 5.0
+        vol_ratio5 = (vols[i] / avg_vol5) if avg_vol5 > 0 else 1.0
+
+        win20 = closes[i - 19 : i + 1]
+        ma20 = sum(win20) / 20.0
+        var20 = sum((x - ma20) ** 2 for x in win20) / 20.0
+        std20 = math.sqrt(var20)
+        boll_lower = ma20 - 2.0 * std20
+
+        ls_hit = sr >= ratio_min and sl_pct >= len_min and prior_drop_lb <= drop_max
+        fired: List[str] = []
+        if ls_hit:
+            fired.append("ls_calibrated")
+            if vol_ratio5 >= 1.3:
+                fired.append("ls_volume")
+            if closes[i] < ma20:
+                fired.append("ls_below_ma20")
+
+        if closes[i] <= boll_lower and closes[i] > opens[i] and prior_drop_5 <= -3.0:
+            fired.append("boll_oversold")
+
+        r_prev = rsi14[i - 1]
+        r_cur = rsi14[i]
+        if r_prev is not None and r_cur is not None and r_prev < 30.0 and r_cur > r_prev:
+            fired.append("rsi_reversal")
+
+        if i >= 34 and dif[i - 1] is not None and dea[i - 1] is not None and dif[i] is not None and dea[i] is not None:
+            if dif[i - 1] <= dea[i - 1] and dif[i] > dea[i]:
+                fired.append("macd_golden")
+
+        if (
+            lows[i - 1] < lows[i - 2]
+            and lows[i - 1] < lows[i]
+            and highs[i - 1] < highs[i - 2]
+            and highs[i - 1] < highs[i]
+            and closes[i] > opens[i]
+            and prior_drop_5 <= -2.0
+        ):
+            fired.append("czsc_bottom_fx")
+
+        if not fired:
+            continue
+
+        attr = build_attribution(outcome, reg["trend"], fwd_r, gain_r, broke_low, stop_r, days_left)
+        for sid in fired:
+            rec = {
+                "id": f"{symbol}:{sid}:{b['date']}",
+                "symbol": symbol,
+                "strategy_id": sid,
+                "strategy_name": strat_name_map[sid],
+                "signal_date": b["date"],
+                "signal_close": round2(b["close"]),
+                "signal_low": round2(b["low"]),
+                "target_max_gain": target_gain,
+                "trend": reg["trend"],
+                "vol": reg["vol"],
+                "pos": reg["pos"],
+                "fwd_return_pct": fwd_r,
+                "max_gain_pct": gain_r,
+                "stop_adj_return_pct": stop_r,
+                "broke_low": broke_low,
+                "outcome": outcome,
+                "days_left": days_left,
+                "attribution": attr,
+            }
+            strat_map[sid].append(rec)
+            all_preds.append(rec)
+
+    return {
+        "bars": n,
+        "baseline": base_all,
+        "baselineByRegime": base_reg,
+        "byStrategy": strat_map,
+        "predictions": all_preds,
+    }
+
+
+def _pack_baseline_obj(b: Dict[str, Any]) -> Dict[str, Any]:
+    cnt = int(b["n"])
+    return {
+        "n": cnt,
+        "upRate": round1((b["up"] / cnt) * 100.0) if cnt else 0.0,
+        "maxGainRate": round1((b["gain"] / cnt) * 100.0) if cnt else 0.0,
+        "avgReturn": round2(b["sumRet"] / cnt) if cnt else 0.0,
+    }
+
+
+def _summarize_eval_records(
+    recs: List[Dict[str, Any]],
+    base_up_rate: float,
+    total_ticker_years: float = 0.0,
+) -> Dict[str, Any]:
+    verified = [r for r in recs if r["outcome"] != "pending"]
+    pending = len(recs) - len(verified)
+    n = len(verified)
+    if n == 0:
+        return {
+            "n": 0,
+            "pending": pending,
+            "hit": 0,
+            "partial": 0,
+            "miss": 0,
+            "upRate": 0.0,
+            "hitRate": 0.0,
+            "partialRate": 0.0,
+            "missRate": 0.0,
+            "maxGainRate": 0.0,
+            "avgReturn": 0.0,
+            "medianReturn": 0.0,
+            "stopAdjAvgReturn": 0.0,
+            "expectancy": 0.0,
+            "ci95": 0.0,
+            "edgeUpRate": 0.0,
+            "signalsPerTickerPerYear": 0.0,
+        }
+
+    hit_cnt = sum(1 for r in verified if r["outcome"] == "hit")
+    part_cnt = sum(1 for r in verified if r["outcome"] == "partial")
+    miss_cnt = sum(1 for r in verified if r["outcome"] == "miss")
+    up_cnt = sum(1 for r in verified if (r["fwd_return_pct"] or 0.0) > 0)
+    gain_cnt = sum(1 for r in verified if (r["max_gain_pct"] or 0.0) > float(r.get("target_max_gain", 2.0)))
+
+    rets = [float(r["fwd_return_pct"] or 0.0) for r in verified]
+    stop_rets = [float(r["stop_adj_return_pct"] or 0.0) for r in verified]
+    winners = [x for x in rets if x > 0]
+    losers = [x for x in rets if x <= 0]
+    win_prob = len(winners) / n
+    avg_win = mean(winners) if winners else 0.0
+    avg_loss = abs(mean(losers)) if losers else 0.0
+    expectancy = win_prob * avg_win - (1.0 - win_prob) * avg_loss
+    p_up = up_cnt / n
+    ci95 = 1.96 * math.sqrt((p_up * (1.0 - p_up)) / n) * 100.0
+    up_rate = round1(p_up * 100.0)
+
+    return {
+        "n": n,
+        "pending": pending,
+        "hit": hit_cnt,
+        "partial": part_cnt,
+        "miss": miss_cnt,
+        "upRate": up_rate,
+        "hitRate": round1((hit_cnt / n) * 100.0),
+        "partialRate": round1((part_cnt / n) * 100.0),
+        "missRate": round1((miss_cnt / n) * 100.0),
+        "maxGainRate": round1((gain_cnt / n) * 100.0),
+        "avgReturn": round2(mean(rets)),
+        "medianReturn": round2(median(rets)),
+        "stopAdjAvgReturn": round2(mean(stop_rets)),
+        "expectancy": round2(expectancy),
+        "ci95": round1(ci95),
+        "edgeUpRate": round1(up_rate - base_up_rate),
+        "signalsPerTickerPerYear": round1(n / total_ticker_years) if total_ticker_years > 0 else 0.0,
+    }
+
+
+def build_strategy_eval_report(
+    base_dir: str,
+    params_path: str,
+    out_paths: List[str],
+    max_recent_predictions: int = 600,
+) -> Dict[str, Any]:
+    watchlist_path = os.path.join(base_dir, "watch_list.json")
+    data_dir = os.path.join(base_dir, "data")
+    tickers, _ = load_watchlist(watchlist_path)
+
+    catalog_symbols: Dict[str, Any] = {}
+    if os.path.isfile(params_path):
+        with open(params_path, "r", encoding="utf-8") as f:
+            catalog_symbols = (json.load(f).get("symbols") or {})
+
+    empty_base = {"n": 0, "up": 0, "gain": 0, "sumRet": 0.0}
+    agg_base = dict(empty_base)
+    agg_base_reg: Dict[str, Dict[str, Dict[str, Any]]] = {
+        "trend": {k: dict(empty_base) for k in ("bull", "sideways", "bear")},
+        "vol": {k: dict(empty_base) for k in ("high_vol", "normal_vol", "low_vol")},
+        "pos": {k: dict(empty_base) for k in ("low_pos", "mid_pos", "high_pos")},
+    }
+    agg_strat: Dict[str, List[Dict[str, Any]]] = {sd["id"]: [] for sd in STRATEGY_DEFS}
+    all_preds: List[Dict[str, Any]] = []
+    total_ticker_years = 0.0
+    total_symbols = 0
+    latest_dates: List[str] = []
+
+    for sym in tickers:
+        csv_path = os.path.join(data_dir, f"{sym}_1d.csv")
+        bars = load_bars_csv(csv_path)
+        if not bars:
+            continue
+        total_symbols += 1
+        latest_dates.append(bars[-1]["date"])
+        bars_per_year = 365.0 if "-" in sym else 252.0
+        total_ticker_years += max(0.0, (len(bars) - 20) / bars_per_year)
+
+        entry = catalog_symbols.get(sym) or {}
+        ls_params = entry.get("params") if isinstance(entry.get("params"), dict) else DEFAULT_PARAMS
+        res = evaluate_all_strategies_for_symbol(sym, bars, ls_params)
+
+        for k in ("n", "up", "gain", "sumRet"):
+            agg_base[k] += res["baseline"][k]
+        for dim, buckets in res["baselineByRegime"].items():
+            for rk, vals in buckets.items():
+                for k in ("n", "up", "gain", "sumRet"):
+                    agg_base_reg[dim][rk][k] += vals[k]
+        for sid, recs in res["byStrategy"].items():
+            agg_strat[sid].extend(recs)
+        all_preds.extend(res["predictions"])
+
+    packed_base = _pack_baseline_obj(agg_base)
+    packed_base_reg = {
+        dim: {rk: _pack_baseline_obj(vals) for rk, vals in buckets.items()}
+        for dim, buckets in agg_base_reg.items()
+    }
+
+    strategies_out: List[Dict[str, Any]] = []
+    for sd in STRATEGY_DEFS:
+        sid = sd["id"]
+        recs = agg_strat[sid]
+        overall = _summarize_eval_records(recs, packed_base["upRate"], total_ticker_years)
+        by_regime: Dict[str, Dict[str, Any]] = {}
+        for dim, keys in (
+            ("trend", ("bull", "sideways", "bear")),
+            ("vol", ("high_vol", "normal_vol", "low_vol")),
+            ("pos", ("low_pos", "mid_pos", "high_pos")),
+        ):
+            dim_out: Dict[str, Any] = {}
+            for rk in keys:
+                sub = [r for r in recs if r[dim] == rk]
+                b_up = packed_base_reg[dim][rk]["upRate"]
+                s = _summarize_eval_records(sub, b_up, 0.0)
+                dim_out[rk] = {
+                    "n": s["n"],
+                    "hit": s["hit"],
+                    "partial": s["partial"],
+                    "miss": s["miss"],
+                    "upRate": s["upRate"],
+                    "hitRate": s["hitRate"],
+                    "avgReturn": s["avgReturn"],
+                    "expectancy": s["expectancy"],
+                    "edgeUpRate": s["edgeUpRate"],
+                }
+            by_regime[dim] = dim_out
+
+        valid_trends = [(k, v["edgeUpRate"]) for k, v in by_regime["trend"].items() if v["n"] >= 15]
+        best_trend = max(valid_trends, key=lambda x: x[1])[0] if valid_trends else None
+
+        strategies_out.append(
+            {
+                "id": sid,
+                "name": sd["name"],
+                "short_name": sd["short_name"],
+                "description": sd["description"],
+                "overall": overall,
+                "by_regime": by_regime,
+                "best_trend_regime": best_trend,
+            }
+        )
+
+    all_preds.sort(key=lambda r: (r["signal_date"], r["symbol"], r["strategy_id"]), reverse=True)
+    recent_trimmed = [
+        {
+            "id": r["id"],
+            "symbol": r["symbol"],
+            "strategy_id": r["strategy_id"],
+            "strategy_name": r["strategy_name"],
+            "signal_date": r["signal_date"],
+            "signal_close": r["signal_close"],
+            "signal_low": r["signal_low"],
+            "trend": r["trend"],
+            "vol": r["vol"],
+            "pos": r["pos"],
+            "fwd_return_pct": r["fwd_return_pct"],
+            "max_gain_pct": r["max_gain_pct"],
+            "stop_adj_return_pct": r["stop_adj_return_pct"],
+            "broke_low": r["broke_low"],
+            "outcome": r["outcome"],
+            "attribution": r["attribution"],
+        }
+        for r in all_preds[:max_recent_predictions]
+    ]
+
+    scan_date = max(latest_dates) if latest_dates else datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    report = {
+        "version": 1,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "scan_date": scan_date,
+        "verify_days": 4,
+        "total_symbols": total_symbols,
+        "total_predictions": len(all_preds),
+        "baseline": {
+            **packed_base,
+            "by_regime": packed_base_reg,
+        },
+        "strategies": strategies_out,
+        "recent_predictions": recent_trimmed,
+    }
+
+    for path in out_paths:
+        atomic_write_json(path, report)
+
+    print(
+        f"[EVAL] symbols={total_symbols} total_preds={len(all_preds)} "
+        f"recent_saved={len(recent_trimmed)} base_up={packed_base['upRate']}% "
+        f"outputs={out_paths}"
+    )
+    for st_obj in strategies_out:
+        ov = st_obj["overall"]
+        print(
+            f"  {st_obj['id']:16s} n={ov['n']:5d} up={ov['upRate']:5.1f}% "
+            f"(edge={ov['edgeUpRate']:+5.1f}%) hit={ov['hitRate']:4.1f}% "
+            f"avg={ov['avgReturn']:+5.2f}% exp={ov['expectancy']:+5.2f}% "
+            f"best_trend={st_obj['best_trend_regime']}"
+        )
+    return report
+
+
 def parse_args() -> argparse.Namespace:
     default_base = os.path.dirname(os.path.abspath(__file__))
     parser = argparse.ArgumentParser(description="Lower-shadow optimizer & daily alert scanner.")
     parser.add_argument("--base-dir", default=default_base, help="StockDataSave project directory.")
     parser.add_argument("--optimize", action="store_true", help="Run per-stock IS/OOS parameter optimization.")
+    parser.add_argument("--write-root-eval", action="store_true", help="Also write strategy_eval_report.json to repo root.")
     parser.add_argument("--params-out", default="", help="Override path for lower_shadow_params.json.")
     parser.add_argument("--alerts-out", default="", help="Override path for data/lower_shadow_alerts.json.")
     parser.add_argument("--daily-md-out", default="", help="Override path for data/lower_shadow_daily.md.")
@@ -1234,6 +1872,11 @@ def main() -> int:
         daily_lookback_bars=args.daily_lookback_bars,
         webhook_url=webhook_url,
     )
+
+    eval_paths = [os.path.join(base_dir, "data", "strategy_eval_report.json")]
+    if args.optimize or args.write_root_eval:
+        eval_paths.append(os.path.join(base_dir, "strategy_eval_report.json"))
+    build_strategy_eval_report(base_dir=base_dir, params_path=params_path, out_paths=eval_paths)
     return 0
 
 

@@ -1049,6 +1049,7 @@
             <button type="button" class="ls-mini-tab ${activeTab === 'today' ? 'active' : ''}" onclick="window.LowerShadowModule.setRadarTab('today')">今日入场 (${today.length})</button>
             <button type="button" class="ls-mini-tab ${activeTab === 'pending' ? 'active' : ''}" onclick="window.LowerShadowModule.setRadarTab('pending')">验证中 (${pending.length})</button>
             <button type="button" class="ls-mini-tab ${activeTab === 'settled' ? 'active' : ''}" onclick="window.LowerShadowModule.setRadarTab('settled')">近期已复盘 (${settled.length})</button>
+            <button type="button" class="ls-mini-tab" onclick="switchMainTab('eval')">预测统计与多策略对比 →</button>
           </div>
         </div>
         <div class="ls-kpi-row">
@@ -1731,6 +1732,7 @@
     exportWorkspace,
     importWorkspace,
     getParams,
+    getNotes,
   };
 
   root.LowerShadowModule = api;

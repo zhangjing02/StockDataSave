@@ -127,6 +127,9 @@ function bootstrap() {
   if (window.LowerShadowModule && typeof window.LowerShadowModule.initRemoteData === 'function') {
     window.LowerShadowModule.initRemoteData();
   }
+  if (window.StrategyEvalModule && typeof window.StrategyEvalModule.initRemoteReport === 'function') {
+    window.StrategyEvalModule.initRemoteReport();
+  }
   loadMarketInfo().then(() => {
       loadChartData(state.symbol, state.tf);
   });
@@ -387,7 +390,7 @@ function switchMainTab(tabId) {
   
   document.getElementById('tab' + tabId.charAt(0).toUpperCase() + tabId.slice(1)).style.display = 'block';
   // Match nav item index
-  const navIndexMap = { 'chart': 0, 'lab': 1, 'lowerShadow': 2, 'news': 3 };
+  const navIndexMap = { 'chart': 0, 'lab': 1, 'lowerShadow': 2, 'eval': 3, 'news': 4 };
   if(navItems[navIndexMap[tabId]]) navItems[navIndexMap[tabId]].classList.add('active');
   
   if(tabId === 'chart') {
@@ -397,6 +400,8 @@ function switchMainTab(tabId) {
     }, 100);
   } else if (tabId === 'lowerShadow') {
     if (window.LowerShadowModule) window.LowerShadowModule.renderPage();
+  } else if (tabId === 'eval') {
+    if (window.StrategyEvalModule) window.StrategyEvalModule.renderPage();
   } else if (tabId === 'news') {
     loadNews();
   }
@@ -682,6 +687,9 @@ async function loadChartData(symbol, tf) {
     await loadChips(symbol); // New: Load Volume Profile
     if (window.LowerShadowModule) {
       await window.LowerShadowModule.onSymbolDataLoaded(symbol, fetchTf, data, chipHistory);
+    }
+    if (window.StrategyEvalModule) {
+      await window.StrategyEvalModule.onSymbolDataLoaded(symbol, fetchTf, data);
     }
 
   } catch (e) {

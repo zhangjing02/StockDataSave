@@ -230,6 +230,7 @@ def main():
     market_info_path = os.path.join(data_dir, "market_info.json")
     ls_params_path = os.path.join(base_dir, "lower_shadow_params.json")
     ls_alerts_path = os.path.join(data_dir, "lower_shadow_alerts.json")
+    ls_eval_path = os.path.join(data_dir, "strategy_eval_report.json")
 
     errors = []
     warnings = []
@@ -414,6 +415,22 @@ def main():
                         errors.append(f"lower_shadow_alerts.json missing keys: {missing_ls}")
             except Exception as e:
                 errors.append(f"Failed to parse lower_shadow_alerts.json: {e}")
+
+        if not os.path.isfile(ls_eval_path):
+            errors.append("data/strategy_eval_report.json is missing")
+        else:
+            try:
+                with open(ls_eval_path, "r", encoding="utf-8") as f:
+                    ev_payload = json.load(f)
+                if not isinstance(ev_payload, dict):
+                    errors.append("strategy_eval_report.json root is not an object")
+                else:
+                    req_ev = ("strategies", "baseline", "recent_predictions")
+                    missing_ev = [k for k in req_ev if k not in ev_payload]
+                    if missing_ev:
+                        errors.append(f"strategy_eval_report.json missing keys: {missing_ev}")
+            except Exception as e:
+                errors.append(f"Failed to parse strategy_eval_report.json: {e}")
 
     daily_ref = interval_ref_date.get("1d")
     if daily_ref and not args.skip_news_check:
