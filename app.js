@@ -17,7 +17,7 @@ const CONFIG = {
     'BA','DAL','OXY','ADBE','NVO','IBKR','PDD','BILI',
     'FCX','INTC','QCOM','NBIS','CRWV','SATS','SMR','OKLO',
     'HBM','SCCO','BZFD','BYND','LULU','DPZ','LLY','LEGN',
-    'HUYA','DOYU','TAL','ZH','LI','FFIE'
+    'HUYA','DOYU','TAL','ZH','LI','FFAI'
   ],
   etfs: [
     'SPY','QQQ','IWM','SMH','ARKK','UVXY','KWEB','SOXS',
@@ -45,7 +45,7 @@ const CONFIG = {
     'OKLO':'Oklo', 'HBM':'Hudbay Minerals', 'SCCO':'Southern Copper', 
     'BZFD':'BuzzFeed', 'BYND':'Beyond Meat', 'LULU':'Lululemon', 'DPZ':'Domino\'s', 
     'LLY':'Eli Lilly', 'LEGN':'Legend Biotech', 'HUYA':'HUYA', 'DOYU':'DouYu', 
-    'TAL':'TAL Education', 'ZH':'Zhihu', 'LI':'Li Auto', 'FFIE':'Faraday Future',
+    'TAL':'TAL Education', 'ZH':'Zhihu', 'LI':'Li Auto', 'FFAI':'Faraday Future',
     'SPY':'S&P 500 ETF', 'QQQ':'Nasdaq 100 ETF', 'IWM':'Russell 2000 ETF',
     'SMH':'Semiconductor ETF', 'ARKK':'ARK Innovation ETF',
     'UVXY':'VIX ETF 1.5x', 'KWEB':'China Internet ETF', 'SOXS':'Semiconductor Bear',

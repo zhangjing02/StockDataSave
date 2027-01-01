@@ -303,6 +303,9 @@ def fetch_via_alpaca(ticker, interval, start_dt=None):
         start_utc = start_dt - timedelta(days=2)
         if start_utc.tzinfo is None:
             start_utc = start_utc.replace(tzinfo=timezone.utc)
+        floor_utc = now_utc - timedelta(days=default_days[interval])
+        if interval in INTRADAY_INTERVALS and start_utc < floor_utc:
+            start_utc = floor_utc
     else:
         start_utc = now_utc - timedelta(days=default_days[interval])
 

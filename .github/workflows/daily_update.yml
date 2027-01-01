@@ -39,6 +39,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Seed data from data-sync branch
+        run: |
+          if git ls-remote --exit-code --heads origin data-sync >/dev/null 2>&1; then
+            git fetch origin data-sync --depth=1
+            git checkout origin/data-sync -- data/ || true
+            git reset HEAD -- data/ || true
+          fi
+
       - name: Fetch stock data
         env:
           TIINGO_API_KEY: ${{ secrets.TIINGO_API_KEY }}
