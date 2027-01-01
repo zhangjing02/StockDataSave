@@ -57,6 +57,11 @@ jobs:
       - name: Run CZSC Analysis
         run: python run_czsc_analysis.py
 
+      - name: Run Lower-Shadow Scan & Prediction Tracker
+        env:
+          NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
+        run: python run_lower_shadow_scan.py
+
       - name: Fetch news
         run: python news_fetcher.py
 

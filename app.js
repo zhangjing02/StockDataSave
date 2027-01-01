@@ -64,6 +64,9 @@ function getCacheUrl(url) {
   return url;
 }
 
+window.APP_CONFIG = CONFIG;
+window.getCacheUrl = getCacheUrl;
+
 
 // ── State ────────────────────────────────────────────────
 let state = {
@@ -121,6 +124,9 @@ function bootstrap() {
   switchSidebarTab(state.sidebarTab);
   onSelectSymbol(state.symbol); // Initializes header text
   initChart();
+  if (window.LowerShadowModule && typeof window.LowerShadowModule.initRemoteData === 'function') {
+    window.LowerShadowModule.initRemoteData();
+  }
   loadMarketInfo().then(() => {
       loadChartData(state.symbol, state.tf);
   });
@@ -331,9 +337,17 @@ function renderWatchlist() {
       onSelectSymbol(sym);
       if (state.mainTab === 'news') switchMainTab('chart');
     };
+    const alertState = (window.LowerShadowModule && typeof window.LowerShadowModule.getSymbolAlertState === 'function')
+      ? window.LowerShadowModule.getSymbolAlertState(sym)
+      : null;
+    const alertBadge = alertState === 'triggered'
+      ? '<span class="wl-alert-dot triggered" title="最新日K触发长下影承接">⚡</span>'
+      : alertState === 'pending'
+        ? '<span class="wl-alert-dot pending" title="长下影预测验证中">⏳</span>'
+        : '';
     btn.innerHTML = `
       <div class="wl-left">
-        <span class="wl-ticker">${sym}</span>
+        <span class="wl-ticker">${sym}${alertBadge}</span>
         <span class="wl-name">${name}</span>
       </div>
       ${tag ? `<span class="wl-cat-badge">${tag}</span>` : ''}
@@ -386,6 +400,16 @@ function switchMainTab(tabId) {
   } else if (tabId === 'news') {
     loadNews();
   }
+}
+
+function openLowerShadowAlerts() {
+  switchMainTab('lowerShadow');
+  setTimeout(() => {
+    const el = document.getElementById('lsDailyRadarSection');
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, 60);
 }
 
 async function loadPyodideRuntime() {

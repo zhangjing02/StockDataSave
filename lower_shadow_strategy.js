@@ -705,10 +705,97 @@
     cacheDaily: {}, // sym -> bars[]
     paramsBySymbol: safeStorageGet(STORAGE_PARAMS_KEY, {}),
     notesBySymbol: safeStorageGet(STORAGE_NOTES_KEY, {}),
+    calibratedCatalog: null,
+    dailyAlerts: null,
+    remoteLoaded: false,
+    radarTab: 'today',
+    catalogFilter: 'all',
+    catalogSort: 'edge',
   };
 
+  function getCalibratedEntry(sym) {
+    if (!runtime.calibratedCatalog || !runtime.calibratedCatalog.symbols) return null;
+    return runtime.calibratedCatalog.symbols[sym] || null;
+  }
+
   function getParams(sym) {
-    return { ...DEFAULT_PARAMS, ...(runtime.paramsBySymbol[sym] || {}) };
+    if (runtime.paramsBySymbol && runtime.paramsBySymbol[sym]) {
+      return { ...DEFAULT_PARAMS, ...runtime.paramsBySymbol[sym] };
+    }
+    const cal = getCalibratedEntry(sym);
+    if (cal && cal.params && typeof cal.params === 'object') {
+      return { ...DEFAULT_PARAMS, ...cal.params, source: 'calibrated' };
+    }
+    return { ...DEFAULT_PARAMS };
+  }
+
+  function getSymbolAlertState(sym) {
+    const alerts = runtime.dailyAlerts;
+    if (!alerts) return null;
+    if (Array.isArray(alerts.triggered_today) && alerts.triggered_today.some(r => r.symbol === sym)) {
+      return 'triggered';
+    }
+    if (Array.isArray(alerts.active_pending) && alerts.active_pending.some(r => r.symbol === sym)) {
+      return 'pending';
+    }
+    return null;
+  }
+
+  function updateBellBadge() {
+    if (typeof document === 'undefined') return;
+    const badge = document.getElementById('lsBellBadge');
+    const btn = document.getElementById('lsBellBtn');
+    if (!badge) return;
+    const alerts = runtime.dailyAlerts;
+    const trigCnt = alerts && Array.isArray(alerts.triggered_today) ? alerts.triggered_today.length : 0;
+    const pendCnt = alerts && Array.isArray(alerts.active_pending) ? alerts.active_pending.length : 0;
+    const total = trigCnt + pendCnt;
+    if (total > 0) {
+      badge.style.display = 'inline-block';
+      badge.textContent = String(total);
+      badge.classList.toggle('pending-only', trigCnt === 0 && pendCnt > 0);
+      if (btn) btn.title = `今日触发 ${trigCnt} 只 · 验证中预测 ${pendCnt} 条（点击查看）`;
+    } else {
+      badge.style.display = 'none';
+      if (btn) btn.title = '查看每日长下影入场雷达与自动复盘';
+    }
+  }
+
+  async function initRemoteData() {
+    if (typeof fetch !== 'function') return;
+    const cfg = root.APP_CONFIG || {};
+    const rawBase = cfg.RAW_BASE || '.';
+    const wrapUrl = typeof root.getCacheUrl === 'function' ? root.getCacheUrl : (u => u);
+
+    const paramsPromise = fetch(wrapUrl('./lower_shadow_params.json'))
+      .then(r => (r.ok ? r.json() : null))
+      .catch(() => null);
+    const alertsPromise = fetch(wrapUrl(`${rawBase}/data/lower_shadow_alerts.json`))
+      .then(r => (r.ok ? r.json() : null))
+      .catch(() => null);
+
+    const [catalog, alerts] = await Promise.all([paramsPromise, alertsPromise]);
+    if (catalog && catalog.symbols) runtime.calibratedCatalog = catalog;
+    if (alerts && Array.isArray(alerts.records)) runtime.dailyAlerts = alerts;
+    runtime.remoteLoaded = true;
+
+    updateBellBadge();
+    if (typeof root.renderWatchlist === 'function') {
+      try { root.renderWatchlist(); } catch (_) {}
+    }
+
+    if (runtime.dailyBars && runtime.dailyBars.length > 0) {
+      const p = getParams(runtime.symbol);
+      runtime.lastEval = evaluateLowerShadow(runtime.dailyBars, p, runtime.chipHistory);
+      runtime.lastAntiFake = computeAntiFakeScore(runtime.dailyBars, runtime.chipHistory);
+      updateQuickStrip();
+      if (typeof root.syncChartMarkers === 'function') root.syncChartMarkers();
+    }
+
+    const tab = typeof document !== 'undefined' ? document.getElementById('tabLowerShadow') : null;
+    if (tab && tab.style.display !== 'none') {
+      renderPage();
+    }
   }
 
   function saveParams(sym, nextParams) {
@@ -857,6 +944,241 @@
     return '<span class="ls-badge pending">待验证</span>';
   }
 
+  function tierBadge(tier) {
+    const t = tier || '观察(ATR基准)';
+    let cls = 'watch';
+    if (t === '强优势') cls = 'strong';
+    else if (t === '中等优势') cls = 'medium';
+    else if (t === '样本不足') cls = 'insufficient';
+    return `<span class="ls-tier-badge ${cls}">${escapeHtml(t)}</span>`;
+  }
+
+  function buildDailyRadarSection() {
+    const alerts = runtime.dailyAlerts;
+    if (!alerts) {
+      return `
+        <section id="lsDailyRadarSection" class="ls-section-card">
+          <div class="ls-card-head">
+            <h3>每日入场雷达 & 自动预测验证账本</h3>
+            <span class="ls-tiny">每日盘后自动扫描 75 只标的并结算到期预测</span>
+          </div>
+          <div class="ls-empty-inline">暂未加载到 <code>data/lower_shadow_alerts.json</code>（请等待每日扫描任务同步至 data-sync）。</div>
+        </section>
+      `;
+    }
+
+    const today = Array.isArray(alerts.triggered_today) ? alerts.triggered_today : [];
+    const pending = Array.isArray(alerts.active_pending) ? alerts.active_pending : [];
+    const settled = Array.isArray(alerts.recently_settled) ? alerts.recently_settled : [];
+    const ls = alerts.live_stats || { settled_total: 0, hit: 0, partial: 0, miss: 0, up_rate: 0, avg_return: 0 };
+
+    const activeTab = runtime.radarTab || 'today';
+    let tableHtml = '';
+
+    if (activeTab === 'today') {
+      const rows = today.length
+        ? today.map(r => `
+            <tr class="ls-row-click" onclick="window.LowerShadowModule.selectTickerFromPanel('${escapeHtml(r.symbol)}')">
+              <td><b>${escapeHtml(r.symbol)}</b></td>
+              <td>${escapeHtml(r.signal_date)}</td>
+              <td>${Number(r.signal_close).toFixed(2)}</td>
+              <td class="down">${Number(r.signal_low).toFixed(2)}</td>
+              <td>${Number(r.shadow_ratio).toFixed(1)}%</td>
+              <td class="down">${pctStr(Number(r.prior_drop_pct))}</td>
+              <td>${Number(r.hist_up_rate).toFixed(1)}% <span class="ls-tiny">(基准${Number(r.baseline_up_rate).toFixed(1)}%)</span></td>
+              <td>${Number(r.oos_up_rate).toFixed(1)}%</td>
+              <td>${tierBadge(r.confidence_tier)}</td>
+            </tr>
+          `).join('')
+        : '<tr><td colspan="9" class="ls-muted" style="text-align:center;">最新交易日无新增触发标的，可切换“验证中预测”或“近期已复盘”查看。</td></tr>';
+      tableHtml = `
+        <table class="ls-table">
+          <thead><tr><th>标的</th><th>信号日</th><th>收盘价</th><th>止损参考(低点)</th><th>下影占比</th><th>此前跌幅</th><th>历史4日上涨率</th><th>样本外胜率</th><th>置信度</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `;
+    } else if (activeTab === 'pending') {
+      const rows = pending.length
+        ? pending.map(r => `
+            <tr class="ls-row-click" onclick="window.LowerShadowModule.selectTickerFromPanel('${escapeHtml(r.symbol)}')">
+              <td><b>${escapeHtml(r.symbol)}</b></td>
+              <td>${escapeHtml(r.signal_date)}</td>
+              <td>${r.days_elapsed || 0}/${r.verify_days || 4} 日</td>
+              <td>${Number(r.signal_close).toFixed(2)} → ${Number(r.latest_close || r.signal_close).toFixed(2)}</td>
+              <td class="${(r.current_return_pct || 0) >= 0 ? 'up' : 'down'}">${pctStr(Number(r.current_return_pct || 0), 2)}</td>
+              <td class="${(r.max_gain_so_far_pct || 0) >= (r.target_max_gain || 2) ? 'up' : ''}">${pctStr(Number(r.max_gain_so_far_pct || 0), 2)}</td>
+              <td>${r.broke_low_so_far ? '<span class="down">已破低</span>' : '守住'}</td>
+              <td>${Number(r.hist_up_rate || 0).toFixed(1)}%</td>
+              <td>${tierBadge(r.confidence_tier)}</td>
+            </tr>
+          `).join('')
+        : '<tr><td colspan="9" class="ls-muted" style="text-align:center;">当前无待验证预测。</td></tr>';
+      tableHtml = `
+        <table class="ls-table">
+          <thead><tr><th>标的</th><th>信号日</th><th>验证进度</th><th>基准 → 现价</th><th>当前收益</th><th>最高浮盈</th><th>低点防守</th><th>历史胜率</th><th>置信度</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `;
+    } else {
+      const rows = settled.length
+        ? settled.map(r => `
+            <tr class="ls-row-click" onclick="window.LowerShadowModule.selectTickerFromPanel('${escapeHtml(r.symbol)}')">
+              <td><b>${escapeHtml(r.symbol)}</b></td>
+              <td>${escapeHtml(r.signal_date)}</td>
+              <td>${escapeHtml(r.settled_date || '--')}</td>
+              <td class="${(r.fwd_return_pct || 0) >= 0 ? 'up' : 'down'}">${pctStr(Number(r.fwd_return_pct || 0), 2)}</td>
+              <td class="${(r.max_gain_pct || 0) >= (r.target_max_gain || 2) ? 'up' : ''}">${pctStr(Number(r.max_gain_pct || 0), 2)}</td>
+              <td>${r.broke_low_in_window ? `<span class="down">破低(${pctStr(Number(r.stop_adj_return_pct || 0), 1)})</span>` : '守住'}</td>
+              <td>${outcomeBadge(r.status)}</td>
+            </tr>
+          `).join('')
+        : '<tr><td colspan="7" class="ls-muted" style="text-align:center;">暂无已复盘记录。</td></tr>';
+      tableHtml = `
+        <table class="ls-table">
+          <thead><tr><th>标的</th><th>信号日</th><th>结算日</th><th>4日收益</th><th>盘中最大涨幅</th><th>低点防守</th><th>结果</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `;
+    }
+
+    return `
+      <section id="lsDailyRadarSection" class="ls-section-card">
+        <div class="ls-card-head">
+          <h3>每日入场雷达 & 自动预测验证账本</h3>
+          <div class="ls-radar-tabs">
+            <button type="button" class="ls-mini-tab ${activeTab === 'today' ? 'active' : ''}" onclick="window.LowerShadowModule.setRadarTab('today')">今日入场 (${today.length})</button>
+            <button type="button" class="ls-mini-tab ${activeTab === 'pending' ? 'active' : ''}" onclick="window.LowerShadowModule.setRadarTab('pending')">验证中 (${pending.length})</button>
+            <button type="button" class="ls-mini-tab ${activeTab === 'settled' ? 'active' : ''}" onclick="window.LowerShadowModule.setRadarTab('settled')">近期已复盘 (${settled.length})</button>
+          </div>
+        </div>
+        <div class="ls-kpi-row">
+          <div class="ls-kpi">
+            <div class="ls-kpi-label">最新扫描日期</div>
+            <div class="ls-kpi-val" style="font-size:16px;">${escapeHtml(alerts.scan_date || '--')}</div>
+            <div class="ls-kpi-sub">已扫描 ${alerts.total_scanned || 0} 只标的</div>
+          </div>
+          <div class="ls-kpi">
+            <div class="ls-kpi-label">今日入场触发</div>
+            <div class="ls-kpi-val ${today.length > 0 ? 'up' : ''}">${today.length} 只</div>
+            <div class="ls-kpi-sub">侧栏 ⚡ 与铃铛自动提醒</div>
+          </div>
+          <div class="ls-kpi">
+            <div class="ls-kpi-label">验证中预测</div>
+            <div class="ls-kpi-val">${pending.length} 条</div>
+            <div class="ls-kpi-sub">到期日收盘后自动结算</div>
+          </div>
+          <div class="ls-kpi">
+            <div class="ls-kpi-label">累计自动复盘胜率</div>
+            <div class="ls-kpi-val ${ls.up_rate >= 50 ? 'up' : 'down'}">${ls.up_rate}%</div>
+            <div class="ls-kpi-sub">共 ${ls.settled_total} 条 · 均值 ${pctStr(Number(ls.avg_return || 0), 2)}</div>
+          </div>
+        </div>
+        <div class="ls-table-wrap">${tableHtml}</div>
+      </section>
+    `;
+  }
+
+  function buildCatalogSection(currentSym) {
+    const cat = runtime.calibratedCatalog;
+    if (!cat || !cat.symbols) {
+      return `
+        <section id="lsCatalogSection" class="ls-section-card">
+          <div class="ls-card-head"><h3>75 标的个股调参胜率总榜</h3></div>
+          <div class="ls-empty-inline">暂未加载到 <code>lower_shadow_params.json</code>。</div>
+        </section>
+      `;
+    }
+
+    const summary = cat.summary || {};
+    const tierCnt = summary.tier_counts || {};
+    const allEntries = Object.values(cat.symbols);
+    const filterKey = runtime.catalogFilter || 'all';
+    const sortKey = runtime.catalogSort || 'edge';
+
+    const filtered = allEntries.filter(item => {
+      if (filterKey === 'all') return true;
+      if (filterKey === 'strong') return item.confidence_tier === '强优势';
+      if (filterKey === 'medium') return item.confidence_tier === '中等优势';
+      if (filterKey === 'watch') return item.confidence_tier === '观察(ATR基准)' || item.confidence_tier === '样本不足';
+      return item.category === filterKey;
+    });
+
+    filtered.sort((a, b) => {
+      if (sortKey === 'upRate') return (b.stats?.upRate || 0) - (a.stats?.upRate || 0);
+      if (sortKey === 'expectancy') return (b.stats?.expectancy || 0) - (a.stats?.expectancy || 0);
+      if (sortKey === 'freq') return (b.signals_per_year || 0) - (a.signals_per_year || 0);
+      if (sortKey === 'symbol') return a.symbol.localeCompare(b.symbol);
+      return (b.edge_up_rate || 0) - (a.edge_up_rate || 0);
+    });
+
+    const filterBtns = [
+      ['all', `全部 (${allEntries.length})`],
+      ['strong', `强优势 (${tierCnt['强优势'] || 0})`],
+      ['medium', `中等优势 (${tierCnt['中等优势'] || 0})`],
+      ['watch', `观察/样本不足 (${(tierCnt['观察(ATR基准)'] || 0) + (tierCnt['样本不足'] || 0)})`],
+      ['stocks', '美股'],
+      ['etfs', 'ETF'],
+      ['crypto', '加密'],
+    ].map(([k, label]) =>
+      `<button type="button" class="ls-mini-tab ${filterKey === k ? 'active' : ''}" onclick="window.LowerShadowModule.setCatalogFilter('${k}')">${label}</button>`
+    ).join('');
+
+    const rows = filtered.map(item => {
+      const p = item.params || {};
+      const st = item.stats || {};
+      const base = item.baseline || {};
+      const oos = item.oos_stats || {};
+      const alertState = getSymbolAlertState(item.symbol);
+      const alertTxt = alertState === 'triggered'
+        ? '<span class="ls-badge hit">⚡ 今日触发</span>'
+        : alertState === 'pending'
+          ? '<span class="ls-badge partial">⏳ 验证中</span>'
+          : '<span class="ls-tiny">--</span>';
+      return `
+        <tr class="ls-row-click ${item.symbol === currentSym ? 'is-current' : ''}" onclick="window.LowerShadowModule.selectTickerFromPanel('${escapeHtml(item.symbol)}')">
+          <td><b>${escapeHtml(item.symbol)}</b></td>
+          <td>${tierBadge(item.confidence_tier)}</td>
+          <td class="ls-tiny">≥${p.shadowRatioMin}% / ≥${p.shadowLenMin}% / ≤${p.dropMaxPct}%</td>
+          <td>${st.n || 0} <span class="ls-tiny">(${item.signals_per_year || 0}/年)</span></td>
+          <td class="${(item.edge_up_rate || 0) >= 0 ? 'up' : 'down'}">${st.upRate ?? 0}% <span class="ls-tiny">(基准${base.upRate ?? 0}%, ${pctStr(item.edge_up_rate || 0)})</span></td>
+          <td class="${(oos.upRate || 0) >= (item.oos_baseline?.upRate || 0) ? 'up' : 'down'}">${oos.n ? `${oos.upRate}%` : '--'} <span class="ls-tiny">(n=${oos.n || 0})</span></td>
+          <td class="${(st.expectancy || 0) >= 0 ? 'up' : 'down'}">${pctStr(st.expectancy || 0, 2)}</td>
+          <td>${alertTxt}</td>
+        </tr>
+      `;
+    }).join('');
+
+    return `
+      <section id="lsCatalogSection" class="ls-section-card">
+        <div class="ls-card-head">
+          <h3>75 标的个股调参胜率总榜（胜率 × 频次均衡）</h3>
+          <span class="ls-tiny">中位频次 <b>${summary.median_signals_per_year ?? '--'} 次/年</b> · 中位4日上涨 <b>${summary.median_up_rate ?? '--'}%</b> vs 基准 <b>${summary.median_baseline_up_rate ?? '--'}%</b> · 中位样本外 <b>${summary.median_oos_up_rate ?? '--'}%</b> · 中位期望 <b>${pctStr(summary.median_expectancy || 0, 2)}</b></span>
+        </div>
+        <div class="ls-catalog-controls">
+          <div class="ls-catalog-filters">${filterBtns}</div>
+          <label class="ls-catalog-sort">排序
+            <select onchange="window.LowerShadowModule.setCatalogSort(this.value)">
+              <option value="edge" ${sortKey === 'edge' ? 'selected' : ''}>超额胜率</option>
+              <option value="upRate" ${sortKey === 'upRate' ? 'selected' : ''}>4日上涨率</option>
+              <option value="expectancy" ${sortKey === 'expectancy' ? 'selected' : ''}>单次期望</option>
+              <option value="freq" ${sortKey === 'freq' ? 'selected' : ''}>年均频次</option>
+              <option value="symbol" ${sortKey === 'symbol' ? 'selected' : ''}>代码</option>
+            </select>
+          </label>
+        </div>
+        <div class="ls-table-wrap ls-catalog-scroll">
+          <table class="ls-table">
+            <thead>
+              <tr><th>标的</th><th>置信度</th><th>最优参数(占比/长度/跌幅)</th><th>触发(频次)</th><th>4日上涨 vs 基准</th><th>样本外(后30%)</th><th>单次期望</th><th>当前状态</th></tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        <p class="ls-note-text">点击任意行即可切换到该标的并自动加载其校准参数。样本量 n &lt; 30 或“观察(ATR基准)”标的请结合筹码与去伪评分综合判断。</p>
+      </section>
+    `;
+  }
+
   function renderPage() {
     const rootEl = document.getElementById('tabLowerShadow');
     if (!rootEl) return;
@@ -976,21 +1298,34 @@
     const insiderUrl = `https://finance.yahoo.com/quote/${encodeURIComponent(sym)}/insider-transactions/`;
 
     const isCrypto = sym.includes('-');
-    const sourceLabel = p.source === 'atr-tuned' ? 'ATR 自动校准' : p.source === 'custom' ? '手动微调' : '恒生电子基准默认';
+    const calEntry = getCalibratedEntry(sym);
+    const sourceLabel = p.source === 'calibrated'
+      ? '个股寻优校准'
+      : p.source === 'atr-tuned'
+        ? 'ATR 自动校准'
+        : p.source === 'custom'
+          ? '手动微调'
+          : '恒生电子基准默认';
     const afColor = af.total >= 70 ? 'miss' : af.total >= 50 ? 'partial' : 'hit';
+    const calMetaHtml = calEntry
+      ? ` · 评级 ${tierBadge(calEntry.confidence_tier)} · 频次 <b>${calEntry.signals_per_year} 次/年</b>`
+      : '';
 
     rootEl.innerHTML = `
       <div class="ls-header-bar">
         <div>
           <h2><button type="button" class="btn btn-sm btn-outline" onclick="switchMainTab('chart')"><i class="fas fa-arrow-left"></i> 返回图表</button> 长下影线形态（超跌承接）· ${escapeHtml(sym)}</h2>
-          <div class="ls-tiny">数据范围：${fmtDateFromTime(bars[0].time)} ~ ${fmtDateFromTime(bars[bars.length - 1].time)}（共 ${bars.length} 根日K）· 当前参数来源：<b>${sourceLabel}</b> · 近20日 ATR：<b>${ev.atrPct}%</b></div>
+          <div class="ls-tiny">数据范围：${fmtDateFromTime(bars[0].time)} ~ ${fmtDateFromTime(bars[bars.length - 1].time)}（共 ${bars.length} 根日K）· 当前参数来源：<b>${sourceLabel}</b> · 近20日 ATR：<b>${ev.atrPct}%</b>${calMetaHtml}</div>
         </div>
         <div class="ls-header-btns">
           <button type="button" class="btn btn-sm btn-outline" onclick="window.LowerShadowModule.autoTune()">按波动率自动校准</button>
           <button type="button" class="btn btn-sm btn-outline" onclick="window.LowerShadowModule.toggleSensitivity()">${runtime.showSensitivity ? '收起敏感性体检' : '敏感性体检'}</button>
-          <button type="button" class="btn btn-sm btn-outline" onclick="window.LowerShadowModule.resetCurrentParams()">恢复默认</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="window.LowerShadowModule.resetCurrentParams()">恢复该股最优参数</button>
+          <button type="button" class="btn btn-sm btn-outline" onclick="window.LowerShadowModule.applyHengshengDefault()">恢复恒生默认</button>
         </div>
       </div>
+
+      ${buildDailyRadarSection()}
 
       <!-- 1. Per-stock Parameters -->
       <section class="ls-section-card">
@@ -1186,6 +1521,8 @@
           <div class="ls-timeline">${timelineHtml}</div>
         </div>
       </section>
+
+      ${buildCatalogSection(sym)}
     `;
   }
 
@@ -1226,6 +1563,36 @@
     renderPage();
     updateQuickStrip();
     if (typeof root.syncChartMarkers === 'function') root.syncChartMarkers();
+  }
+
+  function applyHengshengDefault() {
+    saveParams(runtime.symbol, { ...DEFAULT_PARAMS, source: 'default' });
+    renderPage();
+    updateQuickStrip();
+    if (typeof root.syncChartMarkers === 'function') root.syncChartMarkers();
+  }
+
+  function setRadarTab(tab) {
+    runtime.radarTab = tab;
+    renderPage();
+  }
+
+  function setCatalogFilter(filterKey) {
+    runtime.catalogFilter = filterKey;
+    renderPage();
+  }
+
+  function setCatalogSort(sortKey) {
+    runtime.catalogSort = sortKey;
+    renderPage();
+  }
+
+  function selectTickerFromPanel(sym) {
+    if (typeof root.onSelectSymbol === 'function') {
+      root.onSelectSymbol(sym);
+    }
+    const page = document.getElementById('tabLowerShadow');
+    if (page) page.scrollTop = 0;
   }
 
   function toggleSensitivity() {
@@ -1348,6 +1715,13 @@
     applyParamsFromForm,
     autoTune,
     resetCurrentParams,
+    applyHengshengDefault,
+    setRadarTab,
+    setCatalogFilter,
+    setCatalogSort,
+    selectTickerFromPanel,
+    initRemoteData,
+    getSymbolAlertState,
     toggleSensitivity,
     saveNarrative,
     addPrediction,
