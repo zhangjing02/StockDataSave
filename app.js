@@ -435,8 +435,19 @@ function onSelectSymbol(sym) {
   if (window.OptionsMonitorModule && typeof window.OptionsMonitorModule.setActiveSymbol === 'function') {
     window.OptionsMonitorModule.setActiveSymbol(sym);
   }
+  if (window.PaperTradingModule && typeof window.PaperTradingModule.setActiveSymbol === 'function') {
+    window.PaperTradingModule.setActiveSymbol(sym);
+  }
   
   loadChartData(state.symbol, state.tf);
+}
+
+function openPaperTrade(sym, side) {
+  const target = sym || state.symbol;
+  switchMainTab('paper');
+  if (window.PaperTradingModule && typeof window.PaperTradingModule.openTradeTicket === 'function') {
+    window.PaperTradingModule.openTradeTicket(target, side || 'buy');
+  }
 }
 
 function switchMainTab(tabId) {
@@ -449,7 +460,7 @@ function switchMainTab(tabId) {
   
   document.getElementById('tab' + tabId.charAt(0).toUpperCase() + tabId.slice(1)).style.display = 'block';
   // Match nav item index
-  const navIndexMap = { 'chart': 0, 'lab': 1, 'lowerShadow': 2, 'eval': 3, 'options': 4, 'news': 5 };
+  const navIndexMap = { 'chart': 0, 'paper': 1, 'lab': 2, 'lowerShadow': 3, 'eval': 4, 'options': 5, 'news': 6 };
   if(navItems[navIndexMap[tabId]]) navItems[navIndexMap[tabId]].classList.add('active');
   
   if(tabId === 'chart') {
@@ -457,6 +468,10 @@ function switchMainTab(tabId) {
     setTimeout(() => {
       if(chart) chart.applyOptions({ width: document.getElementById('chartContainer').clientWidth });
     }, 100);
+  } else if (tabId === 'paper') {
+    if (window.PaperTradingModule) {
+      window.PaperTradingModule.ensureSymbolSynced(state.symbol);
+    }
   } else if (tabId === 'lowerShadow') {
     if (window.LowerShadowModule) {
       if (typeof window.LowerShadowModule.ensureSymbolSynced === 'function') {

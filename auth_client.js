@@ -122,9 +122,14 @@
   function dbBadgeLabel() {
     if (authState.dbBackend === 'neon_postgres') return 'Neon Postgres 云端持久化';
     if (authState.dbBackend === 'sqlite') return 'SQLite 本地开发库';
-    return (root.QuantApi && root.QuantApi.state && root.QuantApi.state.dbBackend === 'neon_postgres')
-      ? 'Neon Postgres 云端持久化'
-      : 'SQLite 持久化';
+    const apiBackend = (root.QuantApi && root.QuantApi.state && root.QuantApi.state.dbBackend) || '';
+    if (apiBackend === 'neon_postgres') return 'Neon Postgres 云端持久化';
+    if (apiBackend === 'sqlite') return 'SQLite 本地开发库';
+    return '连接云端数据库中...';
+  }
+
+  function refreshDbStatus() {
+    if (authState.modalOpen) renderModal();
   }
 
   async function restoreSession() {
@@ -398,6 +403,7 @@ print(requests.get("${esc(apiBase)}/api/v1/auth/me", headers=hdr).json())</pre>
     logout,
     getUser,
     isLoggedIn,
+    refreshDbStatus,
     onAuthChange,
     restoreSession,
   };

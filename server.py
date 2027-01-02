@@ -26,6 +26,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import auth_utils as auth
+import paper_engine as pe
 import r2_storage as r2s
 import sync_r2_lake as r2sync
 from workspace_store import WorkspaceStore
@@ -1678,6 +1679,604 @@ async def api_v1_delete_custom_strategy(strat_id: int, request: Request):
     if not store.delete_custom_strategy(strat_id, user_id=uid):
         return _err("custom strategy not found", status_code=404)
     return _ok({"deleted": strat_id}, source=store.backend_name)
+
+
+# ── /api/v1/ Paper Trading Engine & Programmatic Order API ───
+
+def _paper_pdt_since_date() -> str:
+    from datetime import timedelta
+    # 7 calendar days approximates 5 rolling US equity trading days
+    return (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+
+
+def _get_latest_mark_price(symbol: str) -> Optional[Tuple[float, str, str]]:
+    sym = str(symbol or "").strip().upper()
+    if not sym:
+        return None
+    bars, src = r2.get_bars(sym, tf="1d", local_data_dir=DATA_DIR)
+    if not bars and sym != str(symbol).strip():
+        bars, src = r2.get_bars(str(symbol).strip(), tf="1d", local_data_dir=DATA_DIR)
+    if not bars:
+        return None
+    last = bars[-1]
+    close_px = float(last.get("close", 0.0) or 0.0)
+    if close_px <= 0:
+        return None
+    return (close_px, str(last.get("date", ""))[:10], src)
+
+
+def _build_paper_prices_map(positions: List[Dict[str, Any]], extra_symbol: Optional[str] = None, extra_price: Optional[float] = None) -> Dict[str, float]:
+    pmap: Dict[str, float] = {}
+    for p in positions:
+        sym = str(p["symbol"]).upper()
+        info = _get_latest_mark_price(sym)
+        if info:
+            pmap[sym] = info[0]
+        else:
+            pmap[sym] = float(p.get("avg_cost", 0.0))
+    if extra_symbol and extra_price is not None and extra_price > 0:
+        pmap[str(extra_symbol).upper()] = float(extra_price)
+    return pmap
+
+
+def _build_paper_state(user_id: int) -> Dict[str, Any]:
+    acct = store.get_or_create_paper_account(user_id)
+    raw_positions = store.get_paper_positions(acct["id"])
+    prices_map = _build_paper_prices_map(raw_positions)
+    day_trades_5d = store.count_recent_day_trades(acct["id"], _paper_pdt_since_date())
+    summary = pe.compute_account_summary(acct, raw_positions, prices_map, day_trades_5d=day_trades_5d)
+    enriched_positions, _ = pe.enrich_positions(raw_positions, prices_map)
+    return {
+        "account": acct,
+        "summary": summary,
+        "positions": enriched_positions,
+        "raw_positions": raw_positions,
+        "prices_map": prices_map,
+        "day_trades_5d": day_trades_5d,
+    }
+
+
+def _public_paper_fill(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not row:
+        return None
+    item = dict(row)
+    item["is_day_trade"] = bool(item.get("is_day_trade"))
+    return item
+
+
+@app.get("/api/v1/paper/fee-presets")
+async def api_v1_paper_fee_presets():
+    return _ok(pe.public_fee_presets(), source="engine")
+
+
+@app.get("/api/v1/paper/quote")
+async def api_v1_paper_quote(request: Request, symbol: str = Query(..., min_length=1)):
+    require_user(request)
+    sym = symbol.strip().upper()
+    info = _get_latest_mark_price(sym)
+    if not info:
+        return _err(f"未找到 {sym} 的日线行情价格", status_code=404)
+    return _ok({"symbol": sym, "mark_price": round(info[0], 6), "bar_date": info[1], "source": info[2]}, source=info[2])
+
+
+@app.get("/api/v1/paper/account")
+async def api_v1_paper_account(request: Request):
+    user = require_user(request)
+    st = _build_paper_state(int(user["id"]))
+    return _ok(
+        {"account": st["account"], "summary": st["summary"], "positions": st["positions"]},
+        source=store.backend_name,
+    )
+
+
+@app.patch("/api/v1/paper/account/config")
+async def api_v1_paper_account_config(request: Request):
+    user = require_user(request)
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    st = _build_paper_state(int(user["id"]))
+    acct = st["account"]
+
+    new_type = str(body.get("account_type", acct["account_type"])).strip().lower()
+    if new_type not in ("margin", "cash"):
+        return _err("account_type must be 'margin' or 'cash'", status_code=400)
+    if new_type == "cash":
+        has_short = any(float(p["qty"]) < -1e-9 for p in st["raw_positions"])
+        if has_short:
+            return _err("当前存在空头持仓，无法切换为现金账户 (Cash)", status_code=400)
+        if float(acct["cash"]) < -0.01:
+            return _err("当前存在融资负债，请先还款或平仓后再切换为现金账户 (Cash)", status_code=400)
+
+    new_preset = str(body.get("fee_preset", acct["fee_preset"])).strip().lower()
+    overrides = body.get("fee_config")
+    try:
+        if overrides is not None:
+            new_fee_cfg = pe.normalize_fee_config(new_preset, overrides)
+        elif new_preset != acct["fee_preset"]:
+            new_fee_cfg = pe.normalize_fee_config(new_preset)
+        else:
+            new_fee_cfg = dict(acct["fee_config"])
+    except ValueError as exc:
+        return _err(str(exc), status_code=400)
+
+    new_pdt = bool(body.get("pdt_enforced", acct["pdt_enforced"]))
+    store.update_paper_account_config(int(user["id"]), new_type, new_preset, new_fee_cfg, new_pdt)
+    st_after = _build_paper_state(int(user["id"]))
+    return _ok(
+        {"account": st_after["account"], "summary": st_after["summary"], "positions": st_after["positions"]},
+        source=store.backend_name,
+    )
+
+
+@app.post("/api/v1/paper/account/cash")
+async def api_v1_paper_account_cash(request: Request):
+    user = require_user(request)
+    uid = int(user["id"])
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    action = str(body.get("action", "")).strip().lower()
+    if action not in ("deposit", "withdraw", "reset"):
+        return _err("action must be 'deposit', 'withdraw', or 'reset'", status_code=400)
+    try:
+        amount = float(body.get("amount", body.get("initial_capital", 0)))
+    except (TypeError, ValueError):
+        return _err("Invalid numeric amount", status_code=400)
+    if amount <= 0 or amount > 1_000_000_000:
+        return _err("金额必须在 1 至 1,000,000,000 之间", status_code=400)
+    note = str(body.get("note", "")).strip()[:160]
+
+    st = _build_paper_state(uid)
+    if action == "withdraw":
+        acct = st["account"]
+        raw_pos = st["raw_positions"]
+        pmap = st["prices_map"]
+        post_acct = dict(acct)
+        post_acct["cash"] = float(acct["cash"]) - amount
+        post_sum = pe.compute_account_summary(post_acct, raw_pos, pmap, day_trades_5d=st["day_trades_5d"])
+        if acct["account_type"] == "cash" and post_acct["cash"] < -0.01:
+            return _err(f"可用现金不足，最多可提取 ${max(0.0, float(acct['cash'])):,.2f}", status_code=400)
+        if acct["account_type"] == "margin" and (post_sum["available_funds"] < -0.01 or post_sum["excess_liquidity"] < -0.01):
+            max_wd = max(0.0, min(st["summary"]["available_funds"], st["summary"]["excess_liquidity"]))
+            return _err(f"保证金限制无法提取，当前最大可提约 ${max_wd:,.2f}", status_code=400)
+
+    def _snap_after(updated_acct: Dict[str, Any]) -> Dict[str, Any]:
+        return pe.compute_account_summary(updated_acct, st["raw_positions"], st["prices_map"], day_trades_5d=st["day_trades_5d"])
+
+    store.apply_paper_cash_action(uid, action, amount, note=note, summary_after_fn=_snap_after)
+    st_after = _build_paper_state(uid)
+    return _ok(
+        {"account": st_after["account"], "summary": st_after["summary"], "positions": st_after["positions"]},
+        source=store.backend_name,
+    )
+
+
+@app.post("/api/v1/paper/orders")
+async def api_v1_paper_create_order(request: Request):
+    user = require_user(request)
+    uid = int(user["id"])
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+
+    client_order_id = str(body.get("client_order_id", "")).strip() or None
+    if client_order_id:
+        if len(client_order_id) > 80:
+            return _err("client_order_id too long (max 80 chars)", status_code=400)
+        existing = store.find_paper_order_by_client_id(uid, client_order_id)
+        if existing:
+            fills = store.get_paper_fills_for_order(uid, int(existing["id"]))
+            st_replay = _build_paper_state(uid)
+            return _ok(
+                {
+                    "order": existing,
+                    "fill": _public_paper_fill(fills[0]) if fills else None,
+                    "idempotent_replay": True,
+                    "account_summary": st_replay["summary"],
+                    "positions": st_replay["positions"],
+                },
+                source=store.backend_name,
+            )
+
+    symbol = str(body.get("symbol", "")).strip().upper()
+    side = str(body.get("side", "")).strip().lower()
+    order_type = str(body.get("order_type", "market")).strip().lower()
+    strategy_id = str(body.get("strategy_id", "")).strip()[:60]
+    note = str(body.get("note", "")).strip()[:160]
+
+    if not symbol:
+        return _err("symbol is required", status_code=400)
+    if side not in ("buy", "sell"):
+        return _err("side must be 'buy' or 'sell'", status_code=400)
+    if order_type not in ("market", "limit"):
+        return _err("order_type must be 'market' or 'limit'", status_code=400)
+    try:
+        qty = float(body.get("qty", 0))
+    except (TypeError, ValueError):
+        return _err("Invalid qty", status_code=400)
+    if qty <= 0 or qty > 10_000_000:
+        return _err("qty must be > 0 and <= 10,000,000", status_code=400)
+
+    limit_price: Optional[float] = None
+    if order_type == "limit":
+        try:
+            limit_price = float(body.get("limit_price", 0))
+        except (TypeError, ValueError):
+            return _err("Invalid limit_price", status_code=400)
+        if limit_price <= 0:
+            return _err("limit_price must be > 0 for limit orders", status_code=400)
+
+    quote_info = _get_latest_mark_price(symbol)
+    if not quote_info:
+        return _err(f"无法获取 {symbol} 最新行情价格，请检查标的代码", status_code=404)
+    mark_price, bar_date, _src = quote_info
+
+    st = _build_paper_state(uid)
+    acct = st["account"]
+    raw_pos = st["raw_positions"]
+    pmap = dict(st["prices_map"])
+    pmap[symbol] = mark_price
+    day_trades_5d = st["day_trades_5d"]
+    now_iso = _utc_iso()
+
+    # Check if a limit order is immediately marketable
+    is_marketable = (
+        order_type == "market"
+        or (side == "buy" and limit_price is not None and mark_price <= limit_price)
+        or (side == "sell" and limit_price is not None and mark_price >= limit_price)
+    )
+
+    if not is_marketable:
+        # Validate approximate margin/cash for resting limit order at limit_price
+        est_resting = pe.estimate_trade_execution(side, qty, float(limit_price), acct["fee_config"])
+        reject_msg = pe.validate_pre_trade(acct, raw_pos, pmap, symbol, side, qty, est_resting, now_iso, day_trades_5d=day_trades_5d)
+        if reject_msg:
+            res_rej = store.commit_paper_order_tx(
+                acct["id"],
+                uid,
+                {
+                    "client_order_id": client_order_id,
+                    "symbol": symbol,
+                    "side": side,
+                    "order_type": order_type,
+                    "qty": qty,
+                    "limit_price": limit_price,
+                    "filled_qty": 0.0,
+                    "avg_fill_price": None,
+                    "status": "rejected",
+                    "reject_reason": reject_msg,
+                    "strategy_id": strategy_id,
+                    "note": note,
+                    "created_at": now_iso,
+                },
+            )
+            return _ok(
+                {
+                    "order": res_rej["order"],
+                    "fill": None,
+                    "idempotent_replay": False,
+                    "account_summary": st["summary"],
+                    "positions": st["positions"],
+                },
+                source=store.backend_name,
+                status_code=200,
+            )
+        res_open = store.commit_paper_order_tx(
+            acct["id"],
+            uid,
+            {
+                "client_order_id": client_order_id,
+                "symbol": symbol,
+                "side": side,
+                "order_type": order_type,
+                "qty": qty,
+                "limit_price": limit_price,
+                "filled_qty": 0.0,
+                "avg_fill_price": None,
+                "status": "open",
+                "reject_reason": "",
+                "strategy_id": strategy_id,
+                "note": note or f"限价挂单 (当前市价 ${mark_price:.2f}, 行情日期 {bar_date})",
+                "created_at": now_iso,
+            },
+        )
+        return _ok(
+            {
+                "order": res_open["order"],
+                "fill": None,
+                "idempotent_replay": False,
+                "account_summary": st["summary"],
+                "positions": st["positions"],
+            },
+            source=store.backend_name,
+        )
+
+    est = pe.estimate_trade_execution(side, qty, mark_price, acct["fee_config"])
+    # For marketable limit orders, cap/floor execution price at limit_price
+    if order_type == "limit" and limit_price is not None:
+        if side == "buy" and est["exec_price"] > limit_price:
+            est["exec_price"] = round(limit_price, 6)
+            est["notional"] = round(qty * est["exec_price"], 4)
+            est["slippage_cost"] = round(abs(est["exec_price"] - mark_price) * qty, 4)
+            est["cash_delta"] = round(-(est["notional"] + est["total_fee"]), 4)
+        elif side == "sell" and est["exec_price"] < limit_price:
+            est["exec_price"] = round(limit_price, 6)
+            est["notional"] = round(qty * est["exec_price"], 4)
+            est["slippage_cost"] = round(abs(est["exec_price"] - mark_price) * qty, 4)
+            est["cash_delta"] = round(est["notional"] - est["total_fee"], 4)
+
+    reject_msg = pe.validate_pre_trade(acct, raw_pos, pmap, symbol, side, qty, est, now_iso, day_trades_5d=day_trades_5d)
+    if reject_msg:
+        res_rej = store.commit_paper_order_tx(
+            acct["id"],
+            uid,
+            {
+                "client_order_id": client_order_id,
+                "symbol": symbol,
+                "side": side,
+                "order_type": order_type,
+                "qty": qty,
+                "limit_price": limit_price,
+                "filled_qty": 0.0,
+                "avg_fill_price": None,
+                "status": "rejected",
+                "reject_reason": reject_msg,
+                "strategy_id": strategy_id,
+                "note": note,
+                "created_at": now_iso,
+            },
+        )
+        return _ok(
+            {
+                "order": res_rej["order"],
+                "fill": None,
+                "idempotent_replay": False,
+                "account_summary": st["summary"],
+                "positions": st["positions"],
+            },
+            source=store.backend_name,
+        )
+
+    cur_pos = next((p for p in raw_pos if p["symbol"] == symbol), None)
+    pos_res = pe.apply_fill_to_position(cur_pos, side, qty, est["exec_price"], est["total_fee"], now_iso)
+    pos_res["symbol"] = symbol
+
+    # Build post-trade summary for snapshot atomicity
+    post_acct = dict(acct)
+    post_acct["cash"] = round(float(acct["cash"]) + est["cash_delta"], 4)
+    post_acct["realized_pnl"] = round(float(acct["realized_pnl"]) + pos_res["realized_pnl_net"], 4)
+    post_acct["total_fees_paid"] = round(float(acct["total_fees_paid"]) + est["total_fee"], 4)
+    post_positions = [p for p in raw_pos if p["symbol"] != symbol]
+    if abs(pos_res["qty"]) > 1e-9:
+        post_positions.append({"symbol": symbol, "qty": pos_res["qty"], "avg_cost": pos_res["avg_cost"], "realized_pnl": pos_res["cumulative_realized_pnl"], "lots": pos_res["lots"], "updated_at": now_iso})
+    post_dt_cnt = day_trades_5d + (1 if pos_res["is_day_trade"] else 0)
+    post_summary = pe.compute_account_summary(post_acct, post_positions, pmap, day_trades_5d=post_dt_cnt)
+    post_enriched, _ = pe.enrich_positions(post_positions, pmap)
+
+    cash_delta_notional = -est["notional"] if side == "buy" else est["notional"]
+    tx_res = store.commit_paper_order_tx(
+        acct["id"],
+        uid,
+        order_data={
+            "client_order_id": client_order_id,
+            "symbol": symbol,
+            "side": side,
+            "order_type": order_type,
+            "qty": qty,
+            "limit_price": limit_price,
+            "filled_qty": qty,
+            "avg_fill_price": est["exec_price"],
+            "status": "filled",
+            "reject_reason": "",
+            "strategy_id": strategy_id,
+            "note": note,
+            "created_at": now_iso,
+        },
+        fill_data={
+            "symbol": symbol,
+            "side": side,
+            "qty": qty,
+            "mark_price": est["mark_price"],
+            "exec_price": est["exec_price"],
+            "notional": est["notional"],
+            "commission": est["commission"],
+            "sec_fee": est["sec_fee"],
+            "finra_taf": est["finra_taf"],
+            "slippage_cost": est["slippage_cost"],
+            "total_fee": est["total_fee"],
+            "realized_pnl_gross": pos_res["realized_pnl_gross"],
+            "realized_pnl_net": pos_res["realized_pnl_net"],
+            "is_day_trade": pos_res["is_day_trade"],
+            "strategy_id": strategy_id,
+            "filled_at": now_iso,
+        },
+        new_pos_data=pos_res,
+        cash_delta_notional=cash_delta_notional,
+        fee_amount=est["total_fee"],
+        realized_pnl_net=pos_res["realized_pnl_net"],
+        summary_snapshot=post_summary,
+    )
+    return _ok(
+        {
+            "order": tx_res["order"],
+            "fill": _public_paper_fill(tx_res["fill"]),
+            "idempotent_replay": False,
+            "account_summary": post_summary,
+            "positions": post_enriched,
+        },
+        source=store.backend_name,
+    )
+
+
+@app.get("/api/v1/paper/orders")
+async def api_v1_paper_list_orders(
+    request: Request,
+    status: Optional[str] = Query(None),
+    symbol: Optional[str] = Query(None),
+    strategy_id: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+):
+    user = require_user(request)
+    rows = store.list_paper_orders(int(user["id"]), status=status, symbol=symbol, strategy_id=strategy_id, limit=limit)
+    return _ok({"orders": rows}, source=store.backend_name)
+
+
+@app.delete("/api/v1/paper/orders/{order_id}")
+async def api_v1_paper_cancel_order(order_id: int, request: Request):
+    user = require_user(request)
+    updated = store.cancel_paper_order(int(user["id"]), order_id)
+    if not updated:
+        return _err("未找到可撤回的挂单 (open)", status_code=404)
+    return _ok({"order": updated}, source=store.backend_name)
+
+
+@app.get("/api/v1/paper/fills")
+async def api_v1_paper_list_fills(
+    request: Request,
+    symbol: Optional[str] = Query(None),
+    strategy_id: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+):
+    user = require_user(request)
+    rows = store.list_paper_fills(int(user["id"]), symbol=symbol, strategy_id=strategy_id, limit=limit)
+    return _ok({"fills": [_public_paper_fill(r) for r in rows]}, source=store.backend_name)
+
+
+@app.get("/api/v1/paper/ledger")
+async def api_v1_paper_list_ledger(request: Request, limit: int = Query(100, ge=1, le=500)):
+    user = require_user(request)
+    rows = store.list_paper_ledger(int(user["id"]), limit=limit)
+    return _ok({"ledger": rows}, source=store.backend_name)
+
+
+@app.get("/api/v1/paper/equity-curve")
+async def api_v1_paper_equity_curve(request: Request, limit: int = Query(365, ge=1, le=1000)):
+    user = require_user(request)
+    uid = int(user["id"])
+    st = _build_paper_state(uid)
+    snaps = store.list_paper_equity_snapshots(uid, limit=limit)
+    today = _utc_iso()[:10]
+    live_pt = {
+        "snap_date": today,
+        "equity": st["summary"]["equity"],
+        "cash": st["summary"]["cash"],
+        "long_mv": st["summary"]["long_mv"],
+        "short_mv": st["summary"]["short_mv"],
+        "unrealized_pnl": st["summary"]["unrealized_pnl"],
+        "realized_pnl": st["summary"]["realized_pnl"],
+        "total_fees_paid": st["summary"]["total_fees_paid"],
+    }
+    if not snaps or snaps[-1].get("snap_date") != today:
+        snaps.append(live_pt)
+    else:
+        snaps[-1] = {**snaps[-1], **live_pt}
+    return _ok({"curve": snaps, "summary": st["summary"]}, source=store.backend_name)
+
+
+@app.post("/api/v1/paper/mark-to-market")
+async def api_v1_paper_mark_to_market(request: Request):
+    user = require_user(request)
+    uid = int(user["id"])
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    accrue_interest = bool((body or {}).get("accrue_interest", False))
+    today = _utc_iso()[:10]
+    filled_count = 0
+    interest_charged = 0.0
+
+    # Check open limit orders
+    open_orders = store.list_paper_orders(uid, status="open", limit=200)
+    for ord_row in reversed(open_orders):
+        sym = str(ord_row["symbol"]).upper()
+        info = _get_latest_mark_price(sym)
+        if not info:
+            continue
+        mark_px = info[0]
+        lpx = float(ord_row["limit_price"] or 0.0)
+        side = str(ord_row["side"]).lower()
+        hit = (side == "buy" and mark_px <= lpx) or (side == "sell" and mark_px >= lpx)
+        if not hit:
+            continue
+        st_cur = _build_paper_state(uid)
+        acct = st_cur["account"]
+        pmap = dict(st_cur["prices_map"])
+        pmap[sym] = mark_px
+        est = pe.estimate_trade_execution(side, float(ord_row["qty"]), mark_px, acct["fee_config"])
+        if pe.validate_pre_trade(acct, st_cur["raw_positions"], pmap, sym, side, float(ord_row["qty"]), est, _utc_iso(), st_cur["day_trades_5d"]):
+            continue
+        cur_pos = next((p for p in st_cur["raw_positions"] if p["symbol"] == sym), None)
+        now_iso = _utc_iso()
+        pos_res = pe.apply_fill_to_position(cur_pos, side, float(ord_row["qty"]), est["exec_price"], est["total_fee"], now_iso)
+        pos_res["symbol"] = sym
+        post_acct = dict(acct)
+        post_acct["cash"] = round(float(acct["cash"]) + est["cash_delta"], 4)
+        post_acct["realized_pnl"] = round(float(acct["realized_pnl"]) + pos_res["realized_pnl_net"], 4)
+        post_acct["total_fees_paid"] = round(float(acct["total_fees_paid"]) + est["total_fee"], 4)
+        post_pos = [p for p in st_cur["raw_positions"] if p["symbol"] != sym]
+        if abs(pos_res["qty"]) > 1e-9:
+            post_pos.append({"symbol": sym, "qty": pos_res["qty"], "avg_cost": pos_res["avg_cost"], "realized_pnl": pos_res["cumulative_realized_pnl"], "lots": pos_res["lots"], "updated_at": now_iso})
+        post_sum = pe.compute_account_summary(post_acct, post_pos, pmap, st_cur["day_trades_5d"] + (1 if pos_res["is_day_trade"] else 0))
+        res_fill = store.fill_open_limit_order_tx(
+            int(ord_row["id"]),
+            acct["id"],
+            uid,
+            {
+                "symbol": sym,
+                "side": side,
+                "qty": float(ord_row["qty"]),
+                "mark_price": est["mark_price"],
+                "exec_price": est["exec_price"],
+                "notional": est["notional"],
+                "commission": est["commission"],
+                "sec_fee": est["sec_fee"],
+                "finra_taf": est["finra_taf"],
+                "slippage_cost": est["slippage_cost"],
+                "total_fee": est["total_fee"],
+                "realized_pnl_gross": pos_res["realized_pnl_gross"],
+                "realized_pnl_net": pos_res["realized_pnl_net"],
+                "is_day_trade": pos_res["is_day_trade"],
+                "strategy_id": str(ord_row.get("strategy_id") or ""),
+                "filled_at": now_iso,
+            },
+            pos_res,
+            -est["notional"] if side == "buy" else est["notional"],
+            est["total_fee"],
+            pos_res["realized_pnl_net"],
+            summary_snapshot=post_sum,
+        )
+        if res_fill.get("filled"):
+            filled_count += 1
+
+    st_final = _build_paper_state(uid)
+    if accrue_interest:
+        last_dt = str(st_final["account"].get("last_interest_date") or today)
+        if today > last_dt:
+            try:
+                days_diff = (datetime.strptime(today, "%Y-%m-%d") - datetime.strptime(last_dt, "%Y-%m-%d")).days
+            except ValueError:
+                days_diff = 1
+            int_calc = pe.compute_daily_interest(
+                st_final["account"], st_final["raw_positions"], st_final["prices_map"], st_final["account"]["fee_config"], days=days_diff
+            )
+            interest_charged = store.accrue_paper_interest_tx(
+                st_final["account"]["id"], uid, int_calc["margin_interest"], int_calc["short_borrow_fee"], today
+            )
+            st_final = _build_paper_state(uid)
+
+    store.upsert_paper_equity_snapshot(st_final["account"]["id"], uid, today, st_final["summary"])
+    return _ok(
+        {
+            "filled_limit_orders": filled_count,
+            "interest_charged": round(interest_charged, 4),
+            "account": st_final["account"],
+            "summary": st_final["summary"],
+            "positions": st_final["positions"],
+        },
+        source=store.backend_name,
+    )
 
 
 # ── Legacy Compatibility (/api/run_strategy) ─────────────────

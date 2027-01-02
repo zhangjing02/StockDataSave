@@ -198,6 +198,9 @@
       state.dbBackend = data.db_backend || '';
       state.dbConnected = Boolean(data.db_connected);
       markOnline(data.r2_connected ? 'r2' : 'local');
+      if (root.AuthModule && typeof root.AuthModule.refreshDbStatus === 'function') {
+        root.AuthModule.refreshDbStatus();
+      }
       return data;
     }
     markFallback('health timeout');
