@@ -3099,3 +3099,29 @@ input:checked + .sl-slider:before { transform: translateX(16px); background-colo
   color: rgba(224, 242, 254, 0.9);
   margin: 4px 0 6px;
 }
+.chips-mode-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin: -2px 0 6px;
+}
+.chips-mode-btn {
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.chips-mode-btn:hover {
+  border-color: rgba(0, 245, 212, 0.45);
+  color: #e2e8f0;
+}
+.chips-mode-btn.active {
+  background: rgba(0, 245, 212, 0.16);
+  border-color: rgba(0, 245, 212, 0.55);
+  color: #00f5d4;
+}

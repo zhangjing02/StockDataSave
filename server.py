@@ -7,9 +7,13 @@ import hmac
 import math
 import os
 import sys
+import threading
+from collections import OrderedDict
 from datetime import datetime, timezone
 from statistics import mean
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
 
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -889,6 +893,374 @@ async def api_v1_orderflow_intraday(
     return _ok(
         {"symbol": sym, "days": sorted(keep), "count": len(filtered), "rows": filtered},
         source=rsrc,
+    )
+
+
+# ── Split-Adjusted High-Precision Volume Profile & CYQ Engine ──
+
+_VP_1M_CACHE: "OrderedDict[str, Optional[Dict[str, Any]]]" = OrderedDict()
+_VP_1M_LOCK = threading.Lock()
+_VP_1M_MAX = 8
+
+
+def _compute_value_area(counts: np.ndarray, centers: np.ndarray, pct: float = 0.70) -> Tuple[float, float, float]:
+    total = float(counts.sum())
+    if total <= 0 or len(counts) == 0:
+        return 0.0, 0.0, 0.0
+    poc_idx = int(np.argmax(counts))
+    poc_px = float(centers[poc_idx])
+    target = total * pct
+    acc = float(counts[poc_idx])
+    lo = poc_idx
+    hi = poc_idx
+    n = len(counts)
+    while acc < target and (lo > 0 or hi < n - 1):
+        lv = float(counts[lo - 1]) if lo > 0 else -1.0
+        hv = float(counts[hi + 1]) if hi < n - 1 else -1.0
+        if hv >= lv and hi < n - 1:
+            hi += 1
+            acc += hv
+        elif lo > 0:
+            lo -= 1
+            acc += lv
+        else:
+            break
+    return poc_px, float(centers[hi]), float(centers[lo])
+
+
+def _load_adjusted_1m_arrays(sym: str) -> Optional[Dict[str, Any]]:
+    key = sym.strip().upper()
+    with _VP_1M_LOCK:
+        if key in _VP_1M_CACHE:
+            _VP_1M_CACHE.move_to_end(key)
+            return _VP_1M_CACHE[key]
+
+    try:
+        tbl = r2.get_parquet_table(f"orderflow/intraday_1m/{key}.parquet")
+    except Exception:
+        tbl = None
+
+    if tbl is None or tbl.num_rows == 0:
+        with _VP_1M_LOCK:
+            _VP_1M_CACHE[key] = None
+            if len(_VP_1M_CACHE) > _VP_1M_MAX:
+                _VP_1M_CACHE.popitem(last=False)
+        return None
+
+    col_names = set(tbl.column_names)
+    dts_raw = np.asarray(tbl.column("dt").to_numpy(zero_copy_only=False), dtype=str)
+    dts_raw = np.array([d[:10] for d in dts_raw], dtype="U10")
+    order = np.argsort(dts_raw, kind="mergesort")
+    dts = dts_raw[order]
+
+    def _fcol(name: str) -> np.ndarray:
+        if name not in col_names:
+            return np.zeros(len(order), dtype=np.float64)
+        arr = np.asarray(tbl.column(name).to_numpy(zero_copy_only=False), dtype=np.float64)
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+        return arr[order]
+
+    op = _fcol("open")
+    hi = _fcol("high")
+    lo = _fcol("low")
+    cl = _fcol("close")
+    vl = _fcol("volume")
+    bv = _fcol("buy_vol")
+    sv = _fcol("sell_vol")
+    tp_raw = (op + hi + lo + cl) * 0.25
+
+    valid = (tp_raw > 0) & (cl > 0) & (vl > 0)
+    dts = dts[valid]
+    cl = cl[valid]
+    tp_raw = tp_raw[valid]
+    vl = vl[valid]
+    bv = bv[valid]
+    sv = sv[valid]
+    if len(dts) == 0:
+        return None
+
+    # Build daily close lookup for exact per-day split/dividend adjustment
+    daily_bars, _ = r2.get_bars(key, tf="1d", local_data_dir=DATA_DIR)
+    adj_close_map: Dict[str, float] = {}
+    for b in daily_bars:
+        bd = str(b.get("date") or "")[:10]
+        bc = float(b.get("close") or 0.0)
+        if bd and bc > 0:
+            adj_close_map[bd] = bc
+
+    unique_dts, start_idx, counts = np.unique(dts, return_index=True, return_counts=True)
+    end_idx = start_idx + counts
+    factors = np.ones(len(dts), dtype=np.float64)
+    day_ref_close = np.zeros(len(unique_dts), dtype=np.float64)
+    day_adj_vol = np.zeros(len(unique_dts), dtype=np.float64)
+
+    for i, dt_s in enumerate(unique_dts):
+        s_i = int(start_idx[i])
+        e_i = int(end_idx[i])
+        raw_c = float(cl[e_i - 1])
+        adj_c = adj_close_map.get(str(dt_s), raw_c)
+        fac = (adj_c / raw_c) if (raw_c > 0 and adj_c > 0) else 1.0
+        if not (0.01 <= fac <= 100.0):
+            fac = 1.0
+        factors[s_i:e_i] = fac
+        day_ref_close[i] = raw_c * fac
+        day_adj_vol[i] = float(vl[s_i:e_i].sum()) / fac
+
+    tp = tp_raw * factors
+    vol = vl / factors
+    buy_vol = bv / factors
+    sell_vol = sv / factors
+
+    payload = {
+        "dts": dts,
+        "unique_dts": unique_dts,
+        "start_idx": start_idx,
+        "end_idx": end_idx,
+        "day_ref_close": day_ref_close,
+        "day_adj_vol": day_adj_vol,
+        "tp": tp,
+        "vol": vol,
+        "buy_vol": buy_vol,
+        "sell_vol": sell_vol,
+    }
+    with _VP_1M_LOCK:
+        _VP_1M_CACHE[key] = payload
+        _VP_1M_CACHE.move_to_end(key)
+        if len(_VP_1M_CACHE) > _VP_1M_MAX:
+            _VP_1M_CACHE.popitem(last=False)
+    return payload
+
+
+def _lookup_float_shares(sym: str) -> Optional[float]:
+    mi, _ = r2.get_json("meta/market_info.json", os.path.join(DATA_DIR, "market_info.json"))
+    if not isinstance(mi, dict):
+        return None
+    entry = mi.get(sym) or mi.get(sym.upper()) or {}
+    fs = entry.get("floatShares") or entry.get("totalShares")
+    try:
+        val = float(fs)
+        return val if val > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _compute_daily_triangular_profile(
+    bars: List[Dict[str, Any]],
+    mode: str,
+    start_dt: str,
+    end_dt: str,
+    bins: int,
+    float_shares: Optional[float],
+) -> Dict[str, Any]:
+    if end_dt:
+        bars = [b for b in bars if str(b.get("date") or "")[:10] <= end_dt]
+    if mode == "vp":
+        sliced = [b for b in bars if (not start_dt or str(b.get("date") or "")[:10] >= start_dt)]
+        if len(sliced) < 2:
+            sliced = bars[-90:]
+    else:
+        sliced = bars[-252:]
+
+    sliced = [b for b in sliced if float(b.get("high") or 0) > 0 and float(b.get("low") or 0) > 0 and float(b.get("volume") or 0) > 0]
+    if not sliced:
+        return {"levels": [], "bars_used": 0}
+
+    min_p = min(float(b["low"]) for b in sliced)
+    max_p = max(float(b["high"]) for b in sliced)
+    if max_p <= min_p:
+        max_p = min_p * 1.01 + 0.01
+    pad = (max_p - min_p) * 0.005
+    lo_edge = max(0.0, min_p - pad)
+    hi_edge = max_p + pad
+    edges = np.linspace(lo_edge, hi_edge, bins + 1)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    step = float(edges[1] - edges[0])
+
+    vols_arr = np.array([float(b["volume"]) for b in sliced], dtype=np.float64)
+    med_vol = float(np.median(vols_arr)) if len(vols_arr) > 0 else 1.0
+    hist = np.zeros(bins, dtype=np.float64)
+
+    for b in sliced:
+        bl = float(b["low"])
+        bh = float(b["high"])
+        bo = float(b["open"])
+        bc = float(b["close"])
+        bv = float(b["volume"])
+        mid = (bo + bh + bl + bc) * 0.25
+        if mode == "cyq":
+            if float_shares and float_shares > 0:
+                to = min(0.30, max(0.001, bv / float_shares))
+            else:
+                to = float(np.clip(0.02 * (bv / max(med_vol, 1.0)), 0.005, 0.15))
+            hist *= (1.0 - to)
+        mask = (centers >= bl - step * 0.5) & (centers <= bh + step * 0.5)
+        idxs = np.nonzero(mask)[0]
+        if len(idxs) == 0:
+            bi = int(np.clip(np.searchsorted(edges, mid) - 1, 0, bins - 1))
+            hist[bi] += bv
+        elif len(idxs) == 1:
+            hist[idxs[0]] += bv
+        else:
+            c_sub = centers[idxs]
+            half_span = max((bh - bl) * 0.5, step)
+            # Triangular density peaked at OHLC/4 average price
+            w = np.maximum(0.08, 1.0 - np.abs(c_sub - mid) / (half_span + step * 0.5))
+            hist[idxs] += bv * (w / w.sum())
+
+    total = float(hist.sum())
+    poc, vah, val = _compute_value_area(hist, centers, 0.70)
+    ref_close = float(sliced[-1]["close"])
+    avg_cost = float((hist * centers).sum() / total) if total > 0 else ref_close
+    profit_pct = float(hist[centers <= ref_close].sum() / total * 100.0) if total > 0 else 0.0
+    levels = [
+        {"price": round(float(centers[i]), 4), "volume": round(float(hist[i]), 2), "buy_vol": 0.0, "sell_vol": 0.0, "delta": 0.0}
+        for i in range(bins)
+        if hist[i] > 0
+    ]
+    return {
+        "levels": levels,
+        "poc": round(poc, 4),
+        "vah": round(vah, 4),
+        "val": round(val, 4),
+        "avg_cost": round(avg_cost, 4),
+        "ref_close": round(ref_close, 4),
+        "profit_ratio_pct": round(profit_pct, 1),
+        "has_delta": False,
+        "step": round(step, 4),
+        "bars_used": len(sliced),
+        "start": str(sliced[0]["date"])[:10],
+        "end": str(sliced[-1]["date"])[:10],
+        "source": "daily_triangular",
+    }
+
+
+@app.get("/api/v1/market/volume-profile")
+async def api_v1_volume_profile(
+    symbol: str = Query(..., min_length=1),
+    start: Optional[str] = Query(None),
+    end: Optional[str] = Query(None),
+    mode: str = Query("vp"),
+    bins: int = Query(72, ge=24, le=160),
+):
+    sym = symbol.strip().upper()
+    m = mode.strip().lower()
+    if m not in ("vp", "cyq"):
+        return _err("mode must be 'vp' or 'cyq'", status_code=400)
+    s_dt = start.strip()[:10] if start else ""
+    e_dt = end.strip()[:10] if end else ""
+
+    arr = _load_adjusted_1m_arrays(sym)
+    float_shares = _lookup_float_shares(sym)
+
+    if arr is None:
+        bars, bsrc = r2.get_bars(sym, tf="1d", local_data_dir=DATA_DIR)
+        if not bars:
+            return _err(f"No bar data found for {sym}", status_code=404)
+        res = _compute_daily_triangular_profile(bars, m, s_dt, e_dt, bins, float_shares)
+        res.update({"symbol": sym, "mode": m})
+        return _ok(res, source=bsrc)
+
+    u_dts = arr["unique_dts"]
+    if len(u_dts) == 0:
+        return _err(f"Empty 1m data for {sym}", status_code=404)
+
+    di_end = int(np.searchsorted(u_dts, e_dt, side="right")) if e_dt else len(u_dts)
+    di_end = max(1, min(len(u_dts), di_end))
+    if m == "vp":
+        if s_dt:
+            di_start = int(np.searchsorted(u_dts, s_dt, side="left"))
+        else:
+            di_start = max(0, di_end - 90)
+        if di_start >= di_end:
+            di_start = max(0, di_end - 90)
+    else:
+        di_start = max(0, di_end - 252)
+
+    i0 = int(arr["start_idx"][di_start])
+    i1 = int(arr["end_idx"][di_end - 1])
+    tp_s = arr["tp"][i0:i1]
+    vl_s = arr["vol"][i0:i1]
+    bv_s = arr["buy_vol"][i0:i1]
+    sv_s = arr["sell_vol"][i0:i1]
+    if len(tp_s) == 0:
+        return _err(f"No 1m data in requested range for {sym}", status_code=404)
+
+    min_p = float(tp_s.min())
+    max_p = float(tp_s.max())
+    if max_p <= min_p:
+        max_p = min_p * 1.01 + 0.01
+    pad = (max_p - min_p) * 0.005
+    edges = np.linspace(max(0.0, min_p - pad), max_p + pad, bins + 1)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    step = float(edges[1] - edges[0])
+
+    if m == "vp":
+        hist, _ = np.histogram(tp_s, bins=edges, weights=vl_s)
+        b_hist, _ = np.histogram(tp_s, bins=edges, weights=bv_s)
+        s_hist, _ = np.histogram(tp_s, bins=edges, weights=sv_s)
+        tot_vol = float(hist.sum())
+        dir_cov = float((b_hist.sum() + s_hist.sum()) / max(tot_vol, 1.0))
+        has_delta = dir_cov >= 0.10
+        src_label = "databento_1m_tbbo" if has_delta else "databento_1m"
+    else:
+        day_vols = arr["day_adj_vol"][di_start:di_end]
+        med_vol = float(np.median(day_vols)) if len(day_vols) > 0 else 1.0
+        hist = np.zeros(bins, dtype=np.float64)
+        b_hist = np.zeros(bins, dtype=np.float64)
+        s_hist = np.zeros(bins, dtype=np.float64)
+        for di in range(di_start, di_end):
+            dv = float(arr["day_adj_vol"][di])
+            if float_shares and float_shares > 0:
+                to = min(0.30, max(0.001, dv / float_shares))
+            else:
+                to = float(np.clip(0.02 * (dv / max(med_vol, 1.0)), 0.005, 0.15))
+            hist *= (1.0 - to)
+            b_hist *= (1.0 - to)
+            s_hist *= (1.0 - to)
+            ds = int(arr["start_idx"][di])
+            de = int(arr["end_idx"][di])
+            idx_bin = np.clip(np.searchsorted(edges, arr["tp"][ds:de], side="right") - 1, 0, bins - 1)
+            hist += np.bincount(idx_bin, weights=arr["vol"][ds:de], minlength=bins)
+            b_hist += np.bincount(idx_bin, weights=arr["buy_vol"][ds:de], minlength=bins)
+            s_hist += np.bincount(idx_bin, weights=arr["sell_vol"][ds:de], minlength=bins)
+        tot_vol = float(hist.sum())
+        has_delta = False
+        src_label = "databento_1m"
+
+    poc, vah, val = _compute_value_area(hist, centers, 0.70)
+    ref_close = float(arr["day_ref_close"][di_end - 1])
+    avg_cost = float((hist * centers).sum() / tot_vol) if tot_vol > 0 else ref_close
+    profit_pct = float(hist[centers <= ref_close].sum() / tot_vol * 100.0) if tot_vol > 0 else 0.0
+    levels = [
+        {
+            "price": round(float(centers[i]), 4),
+            "volume": round(float(hist[i]), 2),
+            "buy_vol": round(float(b_hist[i]), 2),
+            "sell_vol": round(float(s_hist[i]), 2),
+            "delta": round(float(b_hist[i] - s_hist[i]), 2),
+        }
+        for i in range(bins)
+        if hist[i] > 0
+    ]
+    return _ok(
+        {
+            "symbol": sym,
+            "mode": m,
+            "source": src_label,
+            "has_delta": has_delta,
+            "start": str(u_dts[di_start]),
+            "end": str(u_dts[di_end - 1]),
+            "bars_used": int(di_end - di_start),
+            "step": round(step, 4),
+            "poc": round(poc, 4),
+            "vah": round(vah, 4),
+            "val": round(val, 4),
+            "avg_cost": round(avg_cost, 4),
+            "ref_close": round(ref_close, 4),
+            "profit_ratio_pct": round(profit_pct, 1),
+            "levels": levels,
+        },
+        source="r2",
     )
 
 

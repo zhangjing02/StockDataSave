@@ -112,6 +112,10 @@
                        <span class="sl-slider"></span>
                      </label>
                   </div>
+                  <div class="chips-mode-bar" id="chipsModeBar">
+                     <button type="button" class="chips-mode-btn active" data-mode="vp" onclick="setChipsMode('vp')">真实成交 VP</button>
+                     <button type="button" class="chips-mode-btn" data-mode="cyq" onclick="setChipsMode('cyq')">换手成本 CYQ</button>
+                  </div>
                 </div>
 
                 <div class="ip-section-title">副图指标 (Oscillators)</div>
@@ -186,12 +190,14 @@
             <div class="s-sub">Today</div>
           </div>
           <div class="stat-card">
-            <div class="s-label">24h High</div>
+            <div class="s-label">Session High</div>
             <div class="s-val" id="qHigh">--</div>
+            <div class="s-sub" id="qHighSub">52W高 --</div>
           </div>
           <div class="stat-card">
-            <div class="s-label">24h Low</div>
+            <div class="s-label">Session Low</div>
             <div class="s-val" id="qLow">--</div>
+            <div class="s-sub" id="qLowSub">52W低 --</div>
           </div>
         </div>
 

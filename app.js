@@ -86,6 +86,7 @@ let state = {
     sub: { MACD: false, RSI: false, KDJ: false, CCI: false, BOLL: false },
     chips: true
   },
+  chipsMode: 'vp',
   params: {
     boll: { n: 20, k: 2 },
     kdj: { n: 9, m1: 3, m2: 3 },
@@ -116,8 +117,12 @@ let maSeriesGroup = {}; // Store all MA series
 let bollSeriesGroup = {}; // Store BOLL (Upper, Middle, Lower)
 let subCharts = {};     // Store MACD/RSI/KDJ/CCI chart instances
 let marketInfo = {};    // NEW: global market metadata (floatShares, etc.)
-let chipHistory = [];   // NEW: pre-calculated distributions per bar
+let chipHistory = [];   // Fallback CYQ history if API unavailable
+let activeChipProfile = null; // Authoritative /api/v1/market/volume-profile result
 let lastChipIndex = -1; // Track which index is currently shown
+let chipReqSeq = 0;     // Guard against stale async profile responses
+let chipRangeTimer = null;
+let lastChipRangeKey = '';
 let chartLoadSeq = 0;   // Monotonic guard against out-of-order async loads
 
 let chartReady;
@@ -791,7 +796,9 @@ async function loadChartData(symbol, tf) {
 
     await loadSignals(symbol, fetchTf);
     if (mySeq !== chartLoadSeq) return;
-    await loadChips(symbol); // New: Load Volume Profile
+    activeChipProfile = null;
+    lastChipRangeKey = '';
+    await loadChips(symbol, true); // Load split-adjusted Volume Profile / CYQ
 
   } catch (e) {
     if (mySeq !== chartLoadSeq) return;
@@ -1388,12 +1395,47 @@ function renderSignalData(s) {
 }
 
 
-// ── Volume Profile (Chips) Subsystem ───────────────────
-async function loadChips(symbol) {
-  // chartContainer is the div that LightweightCharts renders into
+// ── Volume Profile & CYQ Subsystem (1m + TBBO Backed) ──
+function formatUnixDateUTC(sec) {
+  if (!sec || !Number.isFinite(Number(sec))) return '';
+  return new Date(Number(sec) * 1000).toISOString().slice(0, 10);
+}
+
+function getVisibleDateRange() {
+  const data = currentPriceData || [];
+  if (!data.length) return { start: '', end: '' };
+  let i0 = 0;
+  let i1 = data.length - 1;
+  try {
+    const lr = chart && chart.timeScale ? chart.timeScale().getVisibleLogicalRange() : null;
+    if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+      i0 = Math.max(0, Math.min(data.length - 1, Math.floor(lr.from)));
+      i1 = Math.max(i0, Math.min(data.length - 1, Math.ceil(lr.to)));
+    }
+  } catch (_) {}
+  return {
+    start: formatUnixDateUTC(data[i0].time),
+    end: formatUnixDateUTC(data[i1].time),
+  };
+}
+
+function setChipsMode(mode) {
+  const m = mode === 'cyq' ? 'cyq' : 'vp';
+  state.chipsMode = m;
+  document.querySelectorAll('#chipsModeBar .chips-mode-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.mode === m);
+  });
+  lastChipRangeKey = '';
+  if (state.indicators.chips) {
+    loadChips(state.symbol, true);
+  }
+}
+window.setChipsMode = setChipsMode;
+
+async function loadChips(symbol, forceFetch = false) {
   const container = document.getElementById('chartContainer');
-  if (!container) { console.error('[Chips] #chartContainer not found!'); return; }
-  
+  if (!container) return;
+
   let canvas = document.getElementById('chipsCanvas');
   if (!canvas) {
     canvas = document.createElement('canvas');
@@ -1403,68 +1445,84 @@ async function loadChips(symbol) {
     canvas.style.top = '0';
     canvas.style.pointerEvents = 'none';
     canvas.style.zIndex = '10';
-    // Make sure parent is positioned so absolute child works
     container.style.position = 'relative';
     container.style.overflow = 'visible';
     container.appendChild(canvas);
-    console.log('[Chips] Canvas created inside #chartContainer.');
   }
 
-  // Pixel dimensions must match the container (not CSS %)
-  canvas.width = container.clientWidth || container.offsetWidth;
-  canvas.height = container.clientHeight || container.offsetHeight;
-  console.log(`[Chips] Canvas size: ${canvas.width}x${canvas.height}`);
+  const w = container.clientWidth || container.offsetWidth;
+  const h = container.clientHeight || container.offsetHeight;
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
 
-
-  // Set up hover listener if not already done
-  if (!chart._hasChipListener) {
-      chart.subscribeCrosshairMove(param => {
-          if (!param || param.logical === undefined || !chipHistory) return;
-          
-          // Use logical index directly from LightweightCharts
-          const index = Math.floor(param.logical);
-          if (index >= 0 && index < chipHistory.length) {
-              lastChipIndex = index;
-              renderChips(chipHistory[index]);
-          }
-      });
-      chart._hasChipListener = true;
+  if (!state.indicators.chips) {
+    clearChips();
+    return;
   }
 
-  // Try pre-generated remote JSON first (silent skip if not found)
+  // Hook visible-range listener once: redraw instantly on pan/zoom, refetch after 260ms debounce
+  if (chart && !chart._hasChipRangeListener && chart.timeScale) {
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      if (!state.indicators.chips) return;
+      if (activeChipProfile) renderChips(activeChipProfile);
+      if (chipRangeTimer) clearTimeout(chipRangeTimer);
+      chipRangeTimer = setTimeout(() => {
+        if (!state.indicators.chips) return;
+        loadChips(state.symbol, false);
+      }, 260);
+    });
+    chart._hasChipRangeListener = true;
+  }
+
+  const mode = state.chipsMode || 'vp';
+  const vr = getVisibleDateRange();
+  const rangeKey = `${symbol}|${mode}|${vr.start}|${vr.end}|${state.tf}`;
+  if (!forceFetch && activeChipProfile && lastChipRangeKey === rangeKey) {
+    renderChips(activeChipProfile);
+    return;
+  }
+
+  const mySeq = ++chipReqSeq;
   let loaded = false;
-  try {
-    const remoteUrl = `${CONFIG.RAW_BASE}/${CONFIG.DATA_PATH}/analysis/${symbol}_1d_chips.json`;
-    const res = await fetch(remoteUrl);
-    if (res.ok) {
-      const chipsData = await res.json();
-      // Remote file stores full history array or single snapshot
-      if (Array.isArray(chipsData)) {
-        chipHistory = chipsData;
-        lastChipIndex = chipHistory.length - 1;
-        renderChips(chipHistory[lastChipIndex]);
-      } else {
-        renderChips(chipsData);
-      }
+
+  // Stage 1: Authoritative R2 split-adjusted Volume Profile / 1m CYQ API
+  if (window.QuantApi && typeof window.QuantApi.getJson === 'function') {
+    const qs = new URLSearchParams({ symbol, mode, bins: '72' });
+    if (mode === 'vp' && vr.start) qs.set('start', vr.start);
+    if (vr.end) qs.set('end', vr.end);
+    const prof = await window.QuantApi.getJson(`/api/v1/market/volume-profile?${qs.toString()}`, { timeoutMs: 12000 });
+    if (mySeq !== chipReqSeq) return;
+    if (prof && Array.isArray(prof.levels) && prof.levels.length > 0) {
+      activeChipProfile = prof;
+      lastChipRangeKey = rangeKey;
+      renderChips(activeChipProfile);
       loaded = true;
     }
-    // else: 404 is expected until server generates files – skip silently
-  } catch (_) { /* network error – skip silently */ }
+  }
 
-  // Always compute locally — remote file just used as a fast cache hint
-  if (!loaded) {
-    const data = (currentPriceData || []).filter(d => d.volume > 0);
+  // Stage 2: Offline local fallback (triangular distribution + adaptive ETF turnover)
+  if (!loaded && mySeq === chipReqSeq) {
+    const data = (currentPriceData || []).filter(d => d.volume > 0 && d.high > 0 && d.low > 0);
     if (data.length > 0) {
       const info = marketInfo[symbol] || {};
-      const floatShares = info.floatShares || (info.type === 'crypto' ? null : 1_000_000_000);
-      chipHistory    = calculateCYQ(data, floatShares);
-      lastChipIndex  = chipHistory.length - 1;
-      renderChips(chipHistory[lastChipIndex]);
+      const floatShares = info.floatShares || info.totalShares || null;
+      chipHistory = calculateCYQ(data, floatShares);
+      lastChipIndex = chipHistory.length - 1;
+      const fallbackFrame = chipHistory[lastChipIndex];
+      activeChipProfile = {
+        mode: 'cyq',
+        source: 'local_triangular',
+        has_delta: false,
+        ref_close: data[data.length - 1].close,
+        levels: (fallbackFrame && fallbackFrame.levels) || [],
+      };
+      lastChipRangeKey = rangeKey;
+      renderChips(activeChipProfile);
       loaded = true;
     }
   }
 
-  if (!loaded) clearChips();
+  if (!loaded && mySeq === chipReqSeq) clearChips();
 }
 
 async function loadMarketInfo() {
@@ -1490,69 +1548,60 @@ async function loadMarketInfo() {
     }
 }
 
-/** 
- * CYQ Algorithm (Cost Distribution)
- * P[price] = P[price] * (1 - TodayTurnover) + TodayVolumeDist
+/**
+ * Local fallback CYQ Algorithm (triangular price distribution + adaptive ETF turnover)
  */
 function calculateCYQ(ohlcv, floatShares) {
     if (!ohlcv || ohlcv.length === 0) return [];
-    
+
     const history = [];
-    let currentDist = new Map(); // Price -> Volume
-    
-    // Determine step size (bin size) - 100 bins for the whole range
-    let lows = ohlcv.map(d => d.low);
-    let highs = ohlcv.map(d => d.high);
-    let minP = Math.min(...lows);
-    let maxP = Math.max(...highs);
-    let step = (maxP - minP) / 100;
+    const currentDist = new Map();
+    const lows = ohlcv.map(d => d.low);
+    const highs = ohlcv.map(d => d.high);
+    const minP = Math.min(...lows);
+    const maxP = Math.max(...highs);
+    let step = (maxP - minP) / 80;
     if (step <= 0) step = 0.01;
-    
-    console.log(`[Chips] Range: ${minP}-${maxP}, Step: ${step}`);
-    
-    // For Crypto or missing float, use a default decay rate (e.g. 2% daily)
-    const fixedDecay = floatShares ? null : 0.02;
+
+    const volsSorted = ohlcv.map(d => d.volume || 0).filter(v => v > 0).sort((a, b) => a - b);
+    const medVol = volsSorted.length ? volsSorted[Math.floor(volsSorted.length / 2)] : 1;
 
     for (let i = 0; i < ohlcv.length; i++) {
         const bar = ohlcv[i];
-        const turnover = fixedDecay || Math.min(0.3, bar.volume / floatShares || 0.05); // Cap turnover at 30% for stability
+        const turnover = (floatShares && floatShares > 0)
+            ? Math.min(0.30, Math.max(0.001, bar.volume / floatShares))
+            : Math.min(0.15, Math.max(0.005, 0.02 * (bar.volume / medVol)));
         const decay = 1 - turnover;
-        
-        // 1. Decay existing chips
-        for (let [price, vol] of currentDist) {
+
+        for (const [price, vol] of currentDist) {
             currentDist.set(price, vol * decay);
         }
-        
-        // 2. Add today's volume (simplified: spread across High-Low range)
-        const range = Math.max(0.001, bar.high - bar.low);
-        let barBins = Math.ceil(range / step);
-        if (barBins < 1) barBins = 1;
-        const volPerBin = bar.volume / barBins;
-        
-        for (let h = bar.low; h <= bar.high + 0.0001; h += step) {
-            const priceBin = Math.round(h / step) * step;
-            const existing = currentDist.get(priceBin) || 0;
-            currentDist.set(priceBin, existing + volPerBin);
+
+        const mid = (bar.open + bar.high + bar.low + bar.close) * 0.25;
+        const halfSpan = Math.max((bar.high - bar.low) * 0.5, step);
+        const startBin = Math.floor(bar.low / step) * step;
+        const binsTmp = [];
+        let wSum = 0;
+        for (let p = startBin; p <= bar.high + step * 0.5; p += step) {
+            const pb = Math.round(p / step) * step;
+            const w = Math.max(0.08, 1 - Math.abs(pb - mid) / (halfSpan + step * 0.5));
+            binsTmp.push([pb, w]);
+            wSum += w;
         }
-        
-        // 3. Save snapshot (Clone map to objects)
-        const levels = [];
-        for (let [price, volume] of currentDist) {
-            if (volume > 0.000001) {
-                levels.push({ price: Number(price), volume: Number(volume) });
+        if (wSum > 0) {
+            for (const [pb, w] of binsTmp) {
+                currentDist.set(pb, (currentDist.get(pb) || 0) + bar.volume * (w / wSum));
             }
         }
-        
-        history.push({
-            date: bar.time,
-            levels: levels
-        });
-        
-        if (i === ohlcv.length - 1) {
-            console.log(`[Chips] Final bar sample: ${levels.length} levels, first:`, levels[0]);
+
+        const levels = [];
+        for (const [price, volume] of currentDist) {
+            if (volume > 0.0001) {
+                levels.push({ price: Number(price), volume: Number(volume), buy_vol: 0, sell_vol: 0 });
+            }
         }
+        history.push({ date: bar.time, levels });
     }
-    console.log(`[Chips] CALC DONE: ${history.length} bars.`);
     return history;
 }
 
@@ -1573,13 +1622,11 @@ function clearChips() {
 function toggleIndicator(key, on) {
   if (key === 'chips') {
     state.indicators.chips = on;
+    const bar = document.getElementById('chipsModeBar');
+    if (bar) bar.style.display = on ? 'grid' : 'none';
     if (on) {
-      // Re-render last known chip frame
-      if (chipHistory && chipHistory.length > 0 && lastChipIndex >= 0) {
-        renderChips(chipHistory[lastChipIndex]);
-      } else {
-        loadChips(state.symbol);
-      }
+      if (activeChipProfile) renderChips(activeChipProfile);
+      loadChips(state.symbol, false);
     } else {
       clearChips();
     }
@@ -1602,13 +1649,12 @@ function toggleIndicator(key, on) {
 
 
 function renderChips(data) {
-  if (!state.indicators.chips) return;          // respect toggle
+  if (!state.indicators.chips) return;
   const canvas = document.getElementById('chipsCanvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   const pxWidth  = canvas.width;
   const pxHeight = canvas.height;
-
   if (pxWidth === 0 || pxHeight === 0) return;
 
   const levels = data?.levels || [];
@@ -1617,59 +1663,136 @@ function renderChips(data) {
   ctx.clearRect(0, 0, pxWidth, pxHeight);
   if (!candleSeries || !chart) return;
 
-  // ── current price for color split ─────────────────────
   const barData = (currentPriceData || []);
-  const currentPrice = barData[lastChipIndex]?.close
-                    || barData[barData.length - 1]?.close || 0;
+  const currentPrice = Number(data?.ref_close || (barData[barData.length - 1]?.close) || 0);
+  const maxVol = Math.max(...levels.map(l => Number(l.volume || 0)));
+  if (maxVol <= 0) return;
 
-  const maxVol = Math.max(...levels.map(l => l.volume));
+  const priceScaleW = chart.priceScale('right').width() || 60;
+  const chartAreaW  = pxWidth - priceScaleW;
+  const profileMaxW = Math.min(220, chartAreaW * 0.16);
+  const rightEdge   = chartAreaW;
 
-  // ── geometry ──────────────────────────────────────────
-  // Draw a 15%-wide profile that sits immediately left of the price scale
-  const priceScaleW  = chart.priceScale('right').width() || 60;
-  const chartAreaW   = pxWidth - priceScaleW;
-  const profileMaxW  = chartAreaW * 0.15;     // 15% of chart area
-  const rightEdge    = chartAreaW;            // left edge of price scale
+  // Dynamic vertical bar height matching actual pixel spacing between bins
+  let stepPx = 3;
+  if (levels.length >= 2) {
+    const yA = candleSeries.priceToCoordinate(levels[0].price);
+    const yB = candleSeries.priceToCoordinate(levels[1].price);
+    if (yA !== null && yB !== null) {
+      stepPx = Math.max(1.5, Math.min(10, Math.abs(yB - yA) - 0.8));
+    }
+  }
 
-  // ── bars ──────────────────────────────────────────────
+  // 70% Value Area band (VAL..VAH)
+  const vah = Number(data?.vah || 0);
+  const val = Number(data?.val || 0);
+  if (vah > 0 && val > 0 && vah >= val) {
+    const yTop = candleSeries.priceToCoordinate(vah);
+    const yBot = candleSeries.priceToCoordinate(val);
+    if (yTop !== null && yBot !== null) {
+      const bandY = Math.min(yTop, yBot);
+      const bandH = Math.abs(yBot - yTop);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
+      ctx.fillRect(rightEdge - profileMaxW, bandY, profileMaxW, bandH);
+    }
+  }
+
+  // Linear volume profile bars (NO sqrt distortion)
+  const hasDelta = Boolean(data?.has_delta);
   levels.forEach(level => {
     const y = candleSeries.priceToCoordinate(level.price);
     if (y === null || y < 0 || y > pxHeight) return;
 
-    const norm     = Math.sqrt(level.volume / maxVol);   // sqrt for better shape
-    const barW     = norm * profileMaxW;
-    const barH     = 3;                                  // px per price bin
+    const totalV = Number(level.volume || 0);
+    const norm = totalV / maxVol;
+    const barW = Math.max(1, norm * profileMaxW);
 
-    ctx.fillStyle = level.price < currentPrice
-      ? 'rgba(220, 60, 60, 0.55)'    // red  – below current (profit zone)
-      : 'rgba(30, 180, 100, 0.55)';  // green – above current (resistance)
+    if (hasDelta) {
+      const bv = Number(level.buy_vol || 0);
+      const sv = Number(level.sell_vol || 0);
+      const dSum = bv + sv;
+      if (dSum > 0) {
+        const sellW = barW * (sv / dSum);
+        const buyW = barW - sellW;
+        // Sell (overhead / aggressive sell) right-aligned, Buy (aggressive buy) to its left
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.56)';
+        ctx.fillRect(rightEdge - sellW, y - stepPx / 2, sellW, stepPx);
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.62)';
+        ctx.fillRect(rightEdge - barW, y - stepPx / 2, buyW, stepPx);
+        return;
+      }
+    }
 
-    ctx.fillRect(rightEdge - barW, y - barH / 2, barW, barH);
+    ctx.fillStyle = level.price <= currentPrice
+      ? 'rgba(16, 185, 129, 0.52)'   // below spot = profit / support zone
+      : 'rgba(244, 63, 94, 0.46)';   // above spot = trapped / resistance zone
+    ctx.fillRect(rightEdge - barW, y - stepPx / 2, barW, stepPx);
   });
 
-  // ── POC line (highest volume price) ───────────────────
-  const poc  = levels.reduce((a, b) => (a.volume > b.volume ? a : b));
-  const pocY = candleSeries.priceToCoordinate(poc.price);
-  if (pocY !== null && pocY >= 0 && pocY <= pxHeight) {
-    const lineLeft = rightEdge - profileMaxW;
+  // Helper to draw horizontal reference lines with collision-aware labels
+  const pocPx = Number(data?.poc || 0) || levels.reduce((a, b) => (a.volume > b.volume ? a : b)).price;
+  const refs = [
+    { px: pocPx, label: `POC ${pocPx.toFixed(2)}`, color: '#fbbf24', dash: [6, 3], lw: 1.5 },
+  ];
+  if (vah > 0) refs.push({ px: vah, label: `VAH ${vah.toFixed(2)}`, color: '#38bdf8', dash: [3, 3], lw: 1.0 });
+  if (val > 0) refs.push({ px: val, label: `VAL ${val.toFixed(2)}`, color: '#38bdf8', dash: [3, 3], lw: 1.0 });
 
+  const placedY = [];
+  refs.forEach(ref => {
+    const ry = candleSeries.priceToCoordinate(ref.px);
+    if (ry === null || ry < 0 || ry > pxHeight) return;
     ctx.save();
     ctx.beginPath();
-    ctx.setLineDash([6, 3]);
-    ctx.strokeStyle = '#fbbf24';   // amber
-    ctx.lineWidth   = 1.5;
-    ctx.moveTo(lineLeft, pocY);
-    ctx.lineTo(rightEdge, pocY);
+    ctx.setLineDash(ref.dash);
+    ctx.strokeStyle = ref.color;
+    ctx.lineWidth = ref.lw;
+    ctx.moveTo(rightEdge - profileMaxW, ry);
+    ctx.lineTo(rightEdge, ry);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // POC label
-    ctx.font         = '10px Inter, sans-serif';
-    ctx.fillStyle    = '#fbbf24';
-    ctx.textAlign    = 'right';
-    ctx.fillText(`POC ${poc.price.toFixed(2)}`, rightEdge - 2, pocY - 3);
+    let ly = ry - 3;
+    if (placedY.some(py => Math.abs(py - ly) < 12)) {
+      ly = ry + 11;
+    }
+    placedY.push(ly);
+
+    ctx.font = '10px Inter, sans-serif';
+    ctx.fillStyle = ref.color;
+    ctx.textAlign = 'right';
+    ctx.fillText(ref.label, rightEdge - 3, ly);
     ctx.restore();
-  }
+  });
+
+  // Provenance badge at top-right of profile
+  const srcMap = {
+    databento_1m_tbbo: '1m+TBBO真数据',
+    databento_1m: '1m真成交',
+    daily_triangular: '日K三角估算',
+    local_triangular: '本地三角估算',
+  };
+  const modeTag = data?.mode === 'cyq' ? 'CYQ' : 'VP';
+  const srcTag = srcMap[data?.source] || '估算';
+  const profTxt = data?.profit_ratio_pct != null ? ` · 获利盘 ${Number(data.profit_ratio_pct).toFixed(1)}%` : '';
+  const badge = `${modeTag} · ${srcTag}${profTxt}`;
+
+  ctx.save();
+  ctx.font = '600 10px Inter, sans-serif';
+  const tw = ctx.measureText(badge).width;
+  const bx = Math.max(8, rightEdge - tw - 14);
+  const by = 10;
+  ctx.fillStyle = 'rgba(10, 16, 26, 0.78)';
+  ctx.strokeStyle = data?.source && data.source.startsWith('databento') ? 'rgba(0, 245, 212, 0.45)' : 'rgba(251, 191, 36, 0.4)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(bx, by, tw + 10, 18, 5);
+  else ctx.rect(bx, by, tw + 10, 18);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = data?.source && data.source.startsWith('databento') ? '#00f5d4' : '#fbbf24';
+  ctx.textAlign = 'left';
+  ctx.fillText(badge, bx + 5, by + 12.5);
+  ctx.restore();
 }
 
 // Handler for the sidebar strategy toggle
@@ -1725,8 +1848,16 @@ function updateStats(sym, data) {
   }
   
   setStat('qChg', chgStr, isUp ? 'up' : 'down');
-  setStat('qHigh', currency + (Math.max(...data.map(d=>d.high||0)) || 0).toFixed(2));
-  setStat('qLow',  currency + (Math.min(...data.map(d=>d.low||0)) || 0).toFixed(2));
+  const dec = last.close < 1 ? 4 : 2;
+  setStat('qHigh', currency + (Number(last.high) || 0).toFixed(dec));
+  setStat('qLow',  currency + (Number(last.low) || 0).toFixed(dec));
+  const win52 = data.slice(-252);
+  const high52 = Math.max(...win52.map(d => Number(d.high) || 0));
+  const low52 = Math.min(...win52.filter(d => Number(d.low) > 0).map(d => Number(d.low)));
+  const qHighSub = document.getElementById('qHighSub');
+  const qLowSub = document.getElementById('qLowSub');
+  if (qHighSub && Number.isFinite(high52)) qHighSub.textContent = `52W高 ${currency}${high52.toFixed(dec)}`;
+  if (qLowSub && Number.isFinite(low52)) qLowSub.textContent = `52W低 ${currency}${low52.toFixed(dec)}`;
   
   // Sync with main header (redundant but safe)
   const headerName = document.getElementById('headerSymbolName');
