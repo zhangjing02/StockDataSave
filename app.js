@@ -1729,15 +1729,23 @@ function renderChips(data) {
     ctx.fillRect(rightEdge - barW, y - stepPx / 2, barW, stepPx);
   });
 
-  // Helper to draw horizontal reference lines with collision-aware labels
+  // Helper to draw horizontal reference lines with left-side collision-aware pills
+  // (keeps clear of right-edge MA20 / MA50 / sector overlay price tags)
   const pocPx = Number(data?.poc || 0) || levels.reduce((a, b) => (a.volume > b.volume ? a : b)).price;
   const refs = [
-    { px: pocPx, label: `POC ${pocPx.toFixed(2)}`, color: '#fbbf24', dash: [6, 3], lw: 1.5 },
+    { px: pocPx, label: `POC ${pocPx.toFixed(2)}`, color: '#fbbf24', border: 'rgba(251, 191, 36, 0.45)', dash: [6, 3], lw: 1.5, priority: 0 },
   ];
-  if (vah > 0) refs.push({ px: vah, label: `VAH ${vah.toFixed(2)}`, color: '#38bdf8', dash: [3, 3], lw: 1.0 });
-  if (val > 0) refs.push({ px: val, label: `VAL ${val.toFixed(2)}`, color: '#38bdf8', dash: [3, 3], lw: 1.0 });
+  if (vah > 0) refs.push({ px: vah, label: `VAH ${vah.toFixed(2)}`, color: '#38bdf8', border: 'rgba(56, 189, 248, 0.42)', dash: [3, 3], lw: 1.0, priority: 1 });
+  if (val > 0) refs.push({ px: val, label: `VAL ${val.toFixed(2)}`, color: '#38bdf8', border: 'rgba(56, 189, 248, 0.42)', dash: [3, 3], lw: 1.0, priority: 2 });
 
-  const placedY = [];
+  const pillH = 15;
+  const minLy = 34;
+  const maxLy = Math.max(minLy, pxHeight - 8);
+  const placedCenterY = [];
+  const lineLeft = rightEdge - profileMaxW;
+
+  // Draw all horizontal lines first so pills always sit cleanly on top
+  const visibleRefs = [];
   refs.forEach(ref => {
     const ry = candleSeries.priceToCoordinate(ref.px);
     if (ry === null || ry < 0 || ry > pxHeight) return;
@@ -1746,21 +1754,64 @@ function renderChips(data) {
     ctx.setLineDash(ref.dash);
     ctx.strokeStyle = ref.color;
     ctx.lineWidth = ref.lw;
-    ctx.moveTo(rightEdge - profileMaxW, ry);
+    ctx.moveTo(lineLeft, ry);
     ctx.lineTo(rightEdge, ry);
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.restore();
+    visibleRefs.push({ ...ref, ry });
+  });
 
-    let ly = ry - 3;
-    if (placedY.some(py => Math.abs(py - ly) < 12)) {
-      ly = ry + 11;
+  // Sort by priority (POC stays closest to its exact line; VAH/VAL stagger if within 18px)
+  visibleRefs.sort((a, b) => a.priority - b.priority);
+  visibleRefs.forEach(ref => {
+    let cy = Math.max(minLy + pillH / 2 - 12, Math.min(maxLy - 4, ref.ry));
+    if (cy < minLy) cy = minLy;
+    let guard = 0;
+    while (placedCenterY.some(py => Math.abs(py - cy) < 18) && guard < 6) {
+      guard += 1;
+      const candDown = cy + 18;
+      const candUp = cy - 18;
+      if (candDown <= maxLy - 4 && !placedCenterY.some(py => Math.abs(py - candDown) < 18)) {
+        cy = candDown;
+      } else if (candUp >= minLy && !placedCenterY.some(py => Math.abs(py - candUp) < 18)) {
+        cy = candUp;
+      } else {
+        cy = Math.min(maxLy - 4, candDown);
+      }
     }
-    placedY.push(ly);
+    placedCenterY.push(cy);
 
-    ctx.font = '10px Inter, sans-serif';
+    ctx.save();
+    ctx.font = '600 10px Inter, sans-serif';
+    const tw = ctx.measureText(ref.label).width;
+    const pillW = tw + 8;
+    // Anchor pill just left of the volume profile strip so it clears both bars and right-edge MA/sector tags
+    const pxLeft = Math.max(6, lineLeft - pillW - 4);
+    const pyTop = cy - pillH / 2;
+
+    ctx.fillStyle = 'rgba(10, 16, 26, 0.82)';
+    ctx.strokeStyle = ref.border;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(pxLeft, pyTop, pillW, pillH, 4);
+    else ctx.rect(pxLeft, pyTop, pillW, pillH);
+    ctx.fill();
+    ctx.stroke();
+
+    // Small connector tick if staggered vertically away from exact line
+    if (Math.abs(cy - ref.ry) > 3) {
+      ctx.beginPath();
+      ctx.strokeStyle = ref.border;
+      ctx.lineWidth = 1;
+      ctx.moveTo(pxLeft + pillW, cy);
+      ctx.lineTo(lineLeft, ref.ry);
+      ctx.stroke();
+    }
+
     ctx.fillStyle = ref.color;
-    ctx.textAlign = 'right';
-    ctx.fillText(ref.label, rightEdge - 3, ly);
+    ctx.textAlign = 'left';
+    ctx.fillText(ref.label, pxLeft + 4, pyTop + 11);
     ctx.restore();
   });
 
