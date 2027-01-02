@@ -3536,3 +3536,70 @@ input:checked + .sl-slider:before { transform: translateX(16px); background-colo
   background: rgba(255,255,255,0.04); color: #94a3b8; font-size: 11px; font-weight: 600; cursor: pointer;
 }
 .auth-pw-mode-btn.active { border-color: rgba(0,245,212,0.45); background: rgba(0,245,212,0.14); color: #00f5d4; }
+
+/* ── Wave B: Multi-Market Paper Accounts, US Options & Cross-Market Compare ── */
+.pt-mkt-tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
+.pt-mkt-tab {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 10px;
+  border: 1px solid rgba(255,255,255,0.12); background: rgba(15,23,42,0.55); color: #94a3b8;
+  font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.16s ease;
+}
+.pt-mkt-tab:hover { color: #e2e8f0; border-color: rgba(255,255,255,0.25); }
+.pt-mkt-tab.active {
+  color: #f8fafc; background: rgba(15,23,42,0.92); border-color: var(--pt-mkt-clr, #00f5d4);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pt-mkt-clr, #00f5d4) 35%, transparent);
+}
+.pt-mkt-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.pt-greeks-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 7px 12px;
+  border-radius: 10px; background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.28);
+  font-size: 12px; color: #bae6fd; margin-bottom: 9px;
+}
+.pt-greeks-bar strong { color: #e0f2fe; }
+.pt-mode-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 4px; }
+.pt-mode-tabs button {
+  padding: 5px 6px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.12);
+  background: rgba(255,255,255,0.04); color: #94a3b8; font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.pt-mode-tabs button.active { background: rgba(0,245,212,0.16); border-color: rgba(0,245,212,0.48); color: #00f5d4; }
+.pt-opt-box {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 9px;
+  background: rgba(2,6,23,0.45); border: 1px solid rgba(255,255,255,0.08);
+}
+.pt-opt-box select {
+  width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.14);
+  background: rgba(15,23,42,0.9); color: #f8fafc; font-size: 11.5px;
+}
+.pt-seg.four { grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.pt-seg.four .pt-seg-btn { font-size: 10.5px; padding: 6px 3px; }
+.pt-rule-pill {
+  font-size: 10.5px; color: #fde68a; background: rgba(251,191,36,0.1);
+  border: 1px solid rgba(251,191,36,0.28); border-radius: 7px; padding: 4px 8px;
+}
+.pt-opt-badge {
+  display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 9.5px; font-weight: 700;
+  background: rgba(167,139,250,0.2); color: #ddd6fe; border: 1px solid rgba(167,139,250,0.35);
+}
+.pt-opt-sub { font-size: 10px; color: #94a3b8; margin-top: 2px; font-weight: 400; }
+.pt-compare-banner {
+  display: flex; justify-content: space-between; align-items: center; padding: 14px 18px;
+  border-radius: 13px; background: rgba(15,23,42,0.72); border: 1px solid rgba(56,189,248,0.28); margin-bottom: 12px;
+}
+.pt-compare-total { font-size: 26px; font-weight: 800; color: #f8fafc; margin-top: 3px; }
+.pt-compare-pnl { text-align: right; font-size: 14px; font-weight: 700; }
+.pt-compare-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.pt-compare-card {
+  display: flex; flex-direction: column; gap: 7px; padding: 14px; border-radius: 12px;
+  background: rgba(15,23,42,0.62); border: 1px solid rgba(255,255,255,0.1);
+}
+.pt-compare-card-head { display: flex; justify-content: space-between; align-items: center; color: #f8fafc; font-size: 13.5px; }
+.pt-compare-eq { font-size: 20px; font-weight: 800; color: #f8fafc; }
+.pt-compare-sub { font-size: 12.5px; font-weight: 700; }
+.pt-compare-meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: #94a3b8; }
+.pt-compare-legend { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; font-size: 11.5px; color: #cbd5e1; }
+.pt-compare-legend h4 { margin: 0 auto 0 0; }
+.pt-compare-legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.pt-compare-svg { width: 100%; max-height: 230px; background: rgba(2,6,23,0.48); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; }
+@media (max-width: 980px) {
+  .pt-compare-grid { grid-template-columns: 1fr; }
+}

@@ -386,6 +386,27 @@ class WorkspaceStore:
                 """,
                 "CREATE INDEX IF NOT EXISTS idx_favorites_user ON user_favorites(user_id, created_at DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_email_otp_lookup ON email_otp_codes(email, purpose, id DESC)",
+                "ALTER TABLE paper_accounts ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'USD'",
+                "ALTER TABLE paper_positions ADD COLUMN IF NOT EXISTS asset_class TEXT NOT NULL DEFAULT 'equity'",
+                "ALTER TABLE paper_positions ADD COLUMN IF NOT EXISTS multiplier DOUBLE PRECISION NOT NULL DEFAULT 1.0",
+                "ALTER TABLE paper_positions ADD COLUMN IF NOT EXISTS option_meta_json TEXT NOT NULL DEFAULT '{}'",
+                "ALTER TABLE paper_orders ADD COLUMN IF NOT EXISTS asset_class TEXT NOT NULL DEFAULT 'equity'",
+                "ALTER TABLE paper_orders ADD COLUMN IF NOT EXISTS multiplier DOUBLE PRECISION NOT NULL DEFAULT 1.0",
+                "ALTER TABLE paper_orders ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE paper_orders ADD COLUMN IF NOT EXISTS combo_id TEXT DEFAULT ''",
+                "ALTER TABLE paper_orders ADD COLUMN IF NOT EXISTS option_meta_json TEXT NOT NULL DEFAULT '{}'",
+                "ALTER TABLE paper_fills ADD COLUMN IF NOT EXISTS asset_class TEXT NOT NULL DEFAULT 'equity'",
+                "ALTER TABLE paper_fills ADD COLUMN IF NOT EXISTS multiplier DOUBLE PRECISION NOT NULL DEFAULT 1.0",
+                "ALTER TABLE paper_fills ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE paper_fills ADD COLUMN IF NOT EXISTS combo_id TEXT DEFAULT ''",
+                """
+                UPDATE paper_accounts SET name = 'us'
+                WHERE name = 'default'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM paper_accounts pa2
+                      WHERE pa2.user_id = paper_accounts.user_id AND pa2.name = 'us'
+                  )
+                """,
             ]
             with self._lock, self._connect_pg() as conn:
                 with conn.cursor() as cur:
@@ -645,6 +666,43 @@ class WorkspaceStore:
                 """
                 INSERT OR IGNORE INTO user_symbol_params(user_id, symbol, params_json, updated_at)
                 SELECT 0, symbol, params_json, updated_at FROM symbol_params
+                """
+            )
+            # Wave B idempotent SQLite column migrations for multi-market & options
+            sqlite_migrations = {
+                "paper_accounts": [("currency", "TEXT NOT NULL DEFAULT 'USD'")],
+                "paper_positions": [
+                    ("asset_class", "TEXT NOT NULL DEFAULT 'equity'"),
+                    ("multiplier", "REAL NOT NULL DEFAULT 1.0"),
+                    ("option_meta_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ],
+                "paper_orders": [
+                    ("asset_class", "TEXT NOT NULL DEFAULT 'equity'"),
+                    ("multiplier", "REAL NOT NULL DEFAULT 1.0"),
+                    ("action", "TEXT NOT NULL DEFAULT ''"),
+                    ("combo_id", "TEXT DEFAULT ''"),
+                    ("option_meta_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ],
+                "paper_fills": [
+                    ("asset_class", "TEXT NOT NULL DEFAULT 'equity'"),
+                    ("multiplier", "REAL NOT NULL DEFAULT 1.0"),
+                    ("action", "TEXT NOT NULL DEFAULT ''"),
+                    ("combo_id", "TEXT DEFAULT ''"),
+                ],
+            }
+            for tbl, col_defs in sqlite_migrations.items():
+                existing_cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                for cname, cdef in col_defs:
+                    if cname not in existing_cols:
+                        conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {cname} {cdef}")
+            conn.execute(
+                """
+                UPDATE paper_accounts SET name = 'us'
+                WHERE name = 'default'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM paper_accounts pa2
+                      WHERE pa2.user_id = paper_accounts.user_id AND pa2.name = 'us'
+                  )
                 """
             )
             conn.commit()
@@ -942,12 +1000,17 @@ class WorkspaceStore:
             (int(strat_id), int(user_id)),
         ) > 0
 
-    # ── Phase 2: Paper Trading Accounts, Orders, Fills & Ledger ──
+    # ── Phase 2 + Wave B: Multi-Market Paper Trading Accounts, Orders, Fills & Ledger ──
     @staticmethod
     def _decode_paper_account(row: Dict[str, Any]) -> Dict[str, Any]:
         out = dict(row)
         out["id"] = int(out["id"])
         out["user_id"] = int(out["user_id"])
+        mkt = str(out.get("name") or "us").strip().lower()
+        if mkt == "default":
+            mkt = "us"
+        out["market"] = mkt
+        out["currency"] = str(out.get("currency") or ("CNY" if mkt == "cn" else ("USDT" if mkt == "crypto" else "USD")))
         out["initial_capital"] = float(out["initial_capital"])
         out["net_deposits"] = float(out["net_deposits"])
         out["cash"] = float(out["cash"])
@@ -964,10 +1027,13 @@ class WorkspaceStore:
         out["id"] = int(out["id"])
         out["account_id"] = int(out["account_id"])
         out["user_id"] = int(out["user_id"])
+        out["asset_class"] = str(out.get("asset_class") or "equity")
+        out["multiplier"] = int(float(out.get("multiplier") or 1.0))
         out["qty"] = float(out["qty"])
         out["avg_cost"] = float(out["avg_cost"])
         out["realized_pnl"] = float(out["realized_pnl"])
         out["lots"] = json.loads(out.pop("lots_json") or "[]")
+        out["option_meta"] = json.loads(out.pop("option_meta_json", "{}") or "{}")
         return out
 
     def _run_tx(self, fn):
@@ -1043,21 +1109,28 @@ class WorkspaceStore:
     def get_or_create_paper_account(
         self,
         user_id: int,
-        default_capital: float = 100000.0,
-        default_fee_preset: str = "ibkr_tiered",
+        market: str = "us",
+        default_capital: Optional[float] = None,
+        default_fee_preset: Optional[str] = None,
         default_fee_config: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         import paper_engine as pe
 
         uid = int(user_id)
-        fee_cfg = default_fee_config or pe.normalize_fee_config(default_fee_preset)
+        mkt = pe.normalize_market(market)
+        mcfg = pe.MARKET_CONFIGS[mkt]
+        acct_type = mcfg["default_account_type"]
+        preset = default_fee_preset or mcfg["default_fee_preset"]
+        fee_cfg = default_fee_config or pe.normalize_fee_config(preset)
         fee_json = json.dumps(fee_cfg, ensure_ascii=False)
-        cap = float(default_capital)
+        cap = float(default_capital if default_capital is not None else mcfg["default_capital"])
+        ccy = mcfg["currency"]
+        label = mcfg["label"]
         now = _utc_now()
         today = now[:10]
 
         def _tx(cur, is_pg: bool) -> Dict[str, Any]:
-            cur.execute(self._fmt_sql("SELECT * FROM paper_accounts WHERE user_id = ? AND name = 'default'"), (uid,))
+            cur.execute(self._fmt_sql("SELECT * FROM paper_accounts WHERE user_id = ? AND name = ?"), (uid, mkt))
             row = cur.fetchone()
             if row:
                 return dict(row)
@@ -1066,22 +1139,22 @@ class WorkspaceStore:
                 is_pg,
                 """
                 INSERT INTO paper_accounts(
-                    user_id, name, account_type, fee_preset, fee_config_json,
+                    user_id, name, currency, account_type, fee_preset, fee_config_json,
                     initial_capital, net_deposits, cash, realized_pnl, total_fees_paid,
                     total_interest_paid, pdt_enforced, last_interest_date, created_at, updated_at
                 )
-                VALUES(%s, 'default', 'margin', %s, %s, %s, %s, %s, 0.0, 0.0, 0.0, 0, %s, %s, %s)
+                VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, 0.0, 0.0, 0.0, 0, %s, %s, %s)
                 RETURNING *
                 """,
                 """
                 INSERT INTO paper_accounts(
-                    user_id, name, account_type, fee_preset, fee_config_json,
+                    user_id, name, currency, account_type, fee_preset, fee_config_json,
                     initial_capital, net_deposits, cash, realized_pnl, total_fees_paid,
                     total_interest_paid, pdt_enforced, last_interest_date, created_at, updated_at
                 )
-                VALUES(?, 'default', 'margin', ?, ?, ?, ?, ?, 0.0, 0.0, 0.0, 0, ?, ?, ?)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 0.0, 0.0, 0, ?, ?, ?)
                 """,
-                (uid, default_fee_preset, fee_json, cap, cap, cap, today, now, now),
+                (uid, mkt, ccy, acct_type, preset, fee_json, cap, cap, cap, today, now, now),
                 "SELECT * FROM paper_accounts WHERE id = ?",
             )
             aid = int(acct["id"])
@@ -1092,7 +1165,7 @@ class WorkspaceStore:
                     VALUES(?, ?, 'initial_deposit', ?, ?, NULL, ?, ?)
                     """
                 ),
-                (aid, uid, cap, cap, "模拟盘初始化资金", now),
+                (aid, uid, cap, cap, f"{label} ({ccy}) 初始化资金", now),
             )
             init_summary = {
                 "equity": cap,
@@ -1117,14 +1190,19 @@ class WorkspaceStore:
         fee_preset: str,
         fee_config: Dict[str, float],
         pdt_enforced: bool,
+        market: str = "us",
     ) -> Dict[str, Any]:
+        import paper_engine as pe
+
         uid = int(user_id)
+        mkt = pe.normalize_market(market)
+        self.get_or_create_paper_account(uid, market=mkt)
         now = _utc_now()
         self._execute(
             """
             UPDATE paper_accounts
             SET account_type = ?, fee_preset = ?, fee_config_json = ?, pdt_enforced = ?, updated_at = ?
-            WHERE user_id = ? AND name = 'default'
+            WHERE user_id = ? AND name = ?
             """,
             (
                 str(account_type).strip().lower(),
@@ -1133,9 +1211,10 @@ class WorkspaceStore:
                 1 if pdt_enforced else 0,
                 now,
                 uid,
+                mkt,
             ),
         )
-        return self.get_or_create_paper_account(uid)
+        return self.get_or_create_paper_account(uid, market=mkt)
 
     def apply_paper_cash_action(
         self,
@@ -1144,15 +1223,21 @@ class WorkspaceStore:
         amount: float,
         note: str = "",
         summary_after_fn=None,
+        market: str = "us",
     ) -> Dict[str, Any]:
+        import paper_engine as pe
+
         uid = int(user_id)
+        mkt = pe.normalize_market(market)
+        csym = pe.MARKET_CONFIGS[mkt]["symbol"]
+        self.get_or_create_paper_account(uid, market=mkt)
         act = str(action).strip().lower()
         amt = round(float(amount), 2)
         now = _utc_now()
         today = now[:10]
 
         def _tx(cur, is_pg: bool) -> Dict[str, Any]:
-            cur.execute(self._fmt_sql("SELECT * FROM paper_accounts WHERE user_id = ? AND name = 'default'"), (uid,))
+            cur.execute(self._fmt_sql("SELECT * FROM paper_accounts WHERE user_id = ? AND name = ?"), (uid, mkt))
             row = cur.fetchone()
             if not row:
                 raise ValueError("Paper account not found")
@@ -1183,7 +1268,7 @@ class WorkspaceStore:
                         VALUES(?, ?, 'reset', ?, ?, NULL, ?, ?)
                         """
                     ),
-                    (aid, uid, amt, amt, note or f"重置模拟盘资金至 ${amt:,.2f}", now),
+                    (aid, uid, amt, amt, note or f"重置模拟盘资金至 {csym}{amt:,.2f}", now),
                 )
                 snap = {
                     "equity": amt,
@@ -1279,6 +1364,174 @@ class WorkspaceStore:
         )
         return int((row or {}).get("cnt") or 0)
 
+    def _commit_one_leg_cur(
+        self,
+        cur,
+        is_pg: bool,
+        aid: int,
+        uid: int,
+        order_data: Dict[str, Any],
+        fill_data: Optional[Dict[str, Any]],
+        new_pos_data: Optional[Dict[str, Any]],
+        cash_delta_notional: float,
+        fee_amount: float,
+        realized_pnl_net: float,
+        now: str,
+    ) -> Dict[str, Any]:
+        ac = str(order_data.get("asset_class") or "equity")
+        mult = float(order_data.get("multiplier") or (100.0 if ac == "option" else 1.0))
+        act = str(order_data.get("action") or "")
+        combo_id = str(order_data.get("combo_id") or "")
+        opt_json = json.dumps(order_data.get("option_meta") or {}, ensure_ascii=False)
+
+        order_row = self._exec_returning_cur(
+            cur,
+            is_pg,
+            """
+            INSERT INTO paper_orders(
+                account_id, user_id, client_order_id, symbol, side, order_type, qty, limit_price,
+                filled_qty, avg_fill_price, status, reject_reason, strategy_id, note,
+                asset_class, multiplier, action, combo_id, option_meta_json, created_at, updated_at
+            )
+            VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING *
+            """,
+            """
+            INSERT INTO paper_orders(
+                account_id, user_id, client_order_id, symbol, side, order_type, qty, limit_price,
+                filled_qty, avg_fill_price, status, reject_reason, strategy_id, note,
+                asset_class, multiplier, action, combo_id, option_meta_json, created_at, updated_at
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                aid, uid, order_data.get("client_order_id"), str(order_data["symbol"]),
+                str(order_data["side"]), str(order_data["order_type"]), float(order_data["qty"]),
+                float(order_data["limit_price"]) if order_data.get("limit_price") is not None else None,
+                float(order_data.get("filled_qty", 0.0)),
+                float(order_data["avg_fill_price"]) if order_data.get("avg_fill_price") is not None else None,
+                str(order_data["status"]), str(order_data.get("reject_reason") or ""),
+                str(order_data.get("strategy_id") or ""), str(order_data.get("note") or ""),
+                ac, mult, act, combo_id, opt_json, now, now,
+            ),
+            "SELECT * FROM paper_orders WHERE id = ?",
+        )
+        oid = int(order_row["id"])
+        fill_row = None
+
+        if fill_data is not None:
+            fill_row = self._exec_returning_cur(
+                cur,
+                is_pg,
+                """
+                INSERT INTO paper_fills(
+                    order_id, account_id, user_id, symbol, side, qty, mark_price, exec_price,
+                    notional, commission, sec_fee, finra_taf, slippage_cost, total_fee,
+                    realized_pnl_gross, realized_pnl_net, is_day_trade, strategy_id,
+                    asset_class, multiplier, action, combo_id, filled_at
+                )
+                VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                """
+                INSERT INTO paper_fills(
+                    order_id, account_id, user_id, symbol, side, qty, mark_price, exec_price,
+                    notional, commission, sec_fee, finra_taf, slippage_cost, total_fee,
+                    realized_pnl_gross, realized_pnl_net, is_day_trade, strategy_id,
+                    asset_class, multiplier, action, combo_id, filled_at
+                )
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    oid, aid, uid, str(fill_data["symbol"]), str(fill_data["side"]), float(fill_data["qty"]),
+                    float(fill_data["mark_price"]), float(fill_data["exec_price"]), float(fill_data["notional"]),
+                    float(fill_data["commission"]), float(fill_data["sec_fee"]), float(fill_data["finra_taf"]),
+                    float(fill_data["slippage_cost"]), float(fill_data["total_fee"]),
+                    float(fill_data.get("realized_pnl_gross", 0.0)), float(fill_data.get("realized_pnl_net", 0.0)),
+                    1 if fill_data.get("is_day_trade") else 0, str(fill_data.get("strategy_id") or ""),
+                    str(fill_data.get("asset_class") or ac), float(fill_data.get("multiplier") or mult),
+                    str(fill_data.get("action") or act), str(fill_data.get("combo_id") or combo_id),
+                    str(fill_data.get("filled_at") or now),
+                ),
+                "SELECT * FROM paper_fills WHERE id = ?",
+            )
+            if new_pos_data is not None:
+                sym = str(new_pos_data["symbol"])
+                new_qty = float(new_pos_data["qty"])
+                if abs(new_qty) <= 1e-9:
+                    cur.execute(self._fmt_sql("DELETE FROM paper_positions WHERE account_id = ? AND symbol = ?"), (aid, sym))
+                else:
+                    cur.execute(
+                        self._fmt_sql(
+                            """
+                            INSERT INTO paper_positions(
+                                account_id, user_id, symbol, qty, avg_cost, realized_pnl,
+                                lots_json, asset_class, multiplier, option_meta_json, updated_at
+                            )
+                            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(account_id, symbol) DO UPDATE SET
+                                qty = excluded.qty,
+                                avg_cost = excluded.avg_cost,
+                                realized_pnl = excluded.realized_pnl,
+                                lots_json = excluded.lots_json,
+                                asset_class = excluded.asset_class,
+                                multiplier = excluded.multiplier,
+                                option_meta_json = excluded.option_meta_json,
+                                updated_at = excluded.updated_at
+                            """
+                        ),
+                        (
+                            aid, uid, sym, new_qty, float(new_pos_data["avg_cost"]),
+                            float(new_pos_data["cumulative_realized_pnl"]),
+                            json.dumps(new_pos_data["lots"], ensure_ascii=False),
+                            str(new_pos_data.get("asset_class") or ac),
+                            float(new_pos_data.get("multiplier") or mult),
+                            json.dumps(new_pos_data.get("option_meta") or {}, ensure_ascii=False),
+                            now,
+                        ),
+                    )
+            cur.execute(self._fmt_sql("SELECT cash, realized_pnl, total_fees_paid FROM paper_accounts WHERE id = ?"), (aid,))
+            acct_now = dict(cur.fetchone())
+            bal_after_trade = round(float(acct_now["cash"]) + float(cash_delta_notional), 4)
+            bal_after_fee = round(bal_after_trade - float(fee_amount), 4)
+            new_realized = round(float(acct_now["realized_pnl"]) + float(realized_pnl_net), 4)
+            new_fees = round(float(acct_now["total_fees_paid"]) + float(fee_amount), 4)
+            cur.execute(
+                self._fmt_sql("UPDATE paper_accounts SET cash = ?, realized_pnl = ?, total_fees_paid = ?, updated_at = ? WHERE id = ?"),
+                (bal_after_fee, new_realized, new_fees, now, aid),
+            )
+            entry_type = "trade_buy" if fill_data["side"] == "buy" else "trade_sell"
+            unit_lbl = "ct" if ac == "option" else "sh"
+            act_lbl = act or fill_data["side"].upper()
+            cur.execute(
+                self._fmt_sql(
+                    """
+                    INSERT INTO paper_cash_ledger(account_id, user_id, entry_type, amount, balance_after, ref_order_id, note, created_at)
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                    """
+                ),
+                (
+                    aid, uid, entry_type, round(float(cash_delta_notional), 4), bal_after_trade, oid,
+                    f"{act_lbl} {fill_data['qty']:g}{unit_lbl} {fill_data['symbol']} @ {fill_data['exec_price']:.4f}",
+                    now,
+                ),
+            )
+            if float(fee_amount) > 0:
+                cur.execute(
+                    self._fmt_sql(
+                        """
+                        INSERT INTO paper_cash_ledger(account_id, user_id, entry_type, amount, balance_after, ref_order_id, note, created_at)
+                        VALUES(?, ?, 'fee', ?, ?, ?, ?, ?)
+                        """
+                    ),
+                    (
+                        aid, uid, -round(float(fee_amount), 4), bal_after_fee, oid,
+                        f"费用 (Comm {fill_data['commission']:.2f}, Reg/Stamp {fill_data['sec_fee']:.4f}, TAF/Transfer {fill_data['finra_taf']:.4f})",
+                        now,
+                    ),
+                )
+        return {"order": order_row, "fill": fill_row}
+
     def commit_paper_order_tx(
         self,
         account_id: int,
@@ -1297,186 +1550,42 @@ class WorkspaceStore:
         today = now[:10]
 
         def _tx(cur, is_pg: bool) -> Dict[str, Any]:
-            order_row = self._exec_returning_cur(
-                cur,
-                is_pg,
-                """
-                INSERT INTO paper_orders(
-                    account_id, user_id, client_order_id, symbol, side, order_type, qty, limit_price,
-                    filled_qty, avg_fill_price, status, reject_reason, strategy_id, note, created_at, updated_at
-                )
-                VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                RETURNING *
-                """,
-                """
-                INSERT INTO paper_orders(
-                    account_id, user_id, client_order_id, symbol, side, order_type, qty, limit_price,
-                    filled_qty, avg_fill_price, status, reject_reason, strategy_id, note, created_at, updated_at
-                )
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    aid,
-                    uid,
-                    order_data.get("client_order_id"),
-                    str(order_data["symbol"]),
-                    str(order_data["side"]),
-                    str(order_data["order_type"]),
-                    float(order_data["qty"]),
-                    float(order_data["limit_price"]) if order_data.get("limit_price") is not None else None,
-                    float(order_data.get("filled_qty", 0.0)),
-                    float(order_data["avg_fill_price"]) if order_data.get("avg_fill_price") is not None else None,
-                    str(order_data["status"]),
-                    str(order_data.get("reject_reason") or ""),
-                    str(order_data.get("strategy_id") or ""),
-                    str(order_data.get("note") or ""),
-                    now,
-                    now,
-                ),
-                "SELECT * FROM paper_orders WHERE id = ?",
+            res = self._commit_one_leg_cur(
+                cur, is_pg, aid, uid, order_data, fill_data, new_pos_data,
+                cash_delta_notional, fee_amount, realized_pnl_net, now,
             )
-            oid = int(order_row["id"])
-            fill_row = None
+            if fill_data is not None and summary_snapshot is not None:
+                self._upsert_snapshot_cur(cur, is_pg, aid, uid, today, summary_snapshot, now)
+            return res
 
-            if fill_data is not None:
-                fill_row = self._exec_returning_cur(
-                    cur,
-                    is_pg,
-                    """
-                    INSERT INTO paper_fills(
-                        order_id, account_id, user_id, symbol, side, qty, mark_price, exec_price,
-                        notional, commission, sec_fee, finra_taf, slippage_cost, total_fee,
-                        realized_pnl_gross, realized_pnl_net, is_day_trade, strategy_id, filled_at
-                    )
-                    VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    RETURNING *
-                    """,
-                    """
-                    INSERT INTO paper_fills(
-                        order_id, account_id, user_id, symbol, side, qty, mark_price, exec_price,
-                        notional, commission, sec_fee, finra_taf, slippage_cost, total_fee,
-                        realized_pnl_gross, realized_pnl_net, is_day_trade, strategy_id, filled_at
-                    )
-                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        oid,
-                        aid,
-                        uid,
-                        str(fill_data["symbol"]),
-                        str(fill_data["side"]),
-                        float(fill_data["qty"]),
-                        float(fill_data["mark_price"]),
-                        float(fill_data["exec_price"]),
-                        float(fill_data["notional"]),
-                        float(fill_data["commission"]),
-                        float(fill_data["sec_fee"]),
-                        float(fill_data["finra_taf"]),
-                        float(fill_data["slippage_cost"]),
-                        float(fill_data["total_fee"]),
-                        float(fill_data.get("realized_pnl_gross", 0.0)),
-                        float(fill_data.get("realized_pnl_net", 0.0)),
-                        1 if fill_data.get("is_day_trade") else 0,
-                        str(fill_data.get("strategy_id") or ""),
-                        str(fill_data.get("filled_at") or now),
-                    ),
-                    "SELECT * FROM paper_fills WHERE id = ?",
-                )
+        return self._run_tx(_tx)
 
-                # Update position
-                if new_pos_data is not None:
-                    sym = str(new_pos_data["symbol"])
-                    new_qty = float(new_pos_data["qty"])
-                    if abs(new_qty) <= 1e-9:
-                        cur.execute(
-                            self._fmt_sql("DELETE FROM paper_positions WHERE account_id = ? AND symbol = ?"),
-                            (aid, sym),
-                        )
-                    else:
-                        cur.execute(
-                            self._fmt_sql(
-                                """
-                                INSERT INTO paper_positions(account_id, user_id, symbol, qty, avg_cost, realized_pnl, lots_json, updated_at)
-                                VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-                                ON CONFLICT(account_id, symbol) DO UPDATE SET
-                                    qty = excluded.qty,
-                                    avg_cost = excluded.avg_cost,
-                                    realized_pnl = excluded.realized_pnl,
-                                    lots_json = excluded.lots_json,
-                                    updated_at = excluded.updated_at
-                                """
-                            ),
-                            (
-                                aid,
-                                uid,
-                                sym,
-                                new_qty,
-                                float(new_pos_data["avg_cost"]),
-                                float(new_pos_data["cumulative_realized_pnl"]),
-                                json.dumps(new_pos_data["lots"], ensure_ascii=False),
-                                now,
-                            ),
-                        )
+    def commit_paper_combo_tx(
+        self,
+        account_id: int,
+        user_id: int,
+        legs_payload: List[Dict[str, Any]],
+        summary_snapshot: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        aid = int(account_id)
+        uid = int(user_id)
+        now = _utc_now()
+        today = now[:10]
 
-                # Update account cash / realized PnL / fees
-                cur.execute(self._fmt_sql("SELECT cash, realized_pnl, total_fees_paid FROM paper_accounts WHERE id = ?"), (aid,))
-                acct_now = dict(cur.fetchone())
-                bal_after_trade = round(float(acct_now["cash"]) + float(cash_delta_notional), 4)
-                bal_after_fee = round(bal_after_trade - float(fee_amount), 4)
-                new_realized = round(float(acct_now["realized_pnl"]) + float(realized_pnl_net), 4)
-                new_fees = round(float(acct_now["total_fees_paid"]) + float(fee_amount), 4)
-
-                cur.execute(
-                    self._fmt_sql(
-                        """
-                        UPDATE paper_accounts
-                        SET cash = ?, realized_pnl = ?, total_fees_paid = ?, updated_at = ?
-                        WHERE id = ?
-                        """
-                    ),
-                    (bal_after_fee, new_realized, new_fees, now, aid),
-                )
-                entry_type = "trade_buy" if fill_data["side"] == "buy" else "trade_sell"
-                cur.execute(
-                    self._fmt_sql(
-                        """
-                        INSERT INTO paper_cash_ledger(account_id, user_id, entry_type, amount, balance_after, ref_order_id, note, created_at)
-                        VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-                        """
-                    ),
-                    (
-                        aid,
-                        uid,
-                        entry_type,
-                        round(float(cash_delta_notional), 4),
-                        bal_after_trade,
-                        oid,
-                        f"{fill_data['side'].upper()} {fill_data['qty']:g} {fill_data['symbol']} @ ${fill_data['exec_price']:.4f}",
+        def _tx(cur, is_pg: bool) -> List[Dict[str, Any]]:
+            results = []
+            for leg in legs_payload:
+                results.append(
+                    self._commit_one_leg_cur(
+                        cur, is_pg, aid, uid,
+                        leg["order_data"], leg["fill_data"], leg["new_pos_data"],
+                        leg["cash_delta_notional"], leg["fee_amount"], leg["realized_pnl_net"],
                         now,
-                    ),
-                )
-                if float(fee_amount) > 0:
-                    cur.execute(
-                        self._fmt_sql(
-                            """
-                            INSERT INTO paper_cash_ledger(account_id, user_id, entry_type, amount, balance_after, ref_order_id, note, created_at)
-                            VALUES(?, ?, 'fee', ?, ?, ?, ?, ?)
-                            """
-                        ),
-                        (
-                            aid,
-                            uid,
-                            -round(float(fee_amount), 4),
-                            bal_after_fee,
-                            oid,
-                            f"佣金/监管费 (Comm ${fill_data['commission']:.2f}, SEC ${fill_data['sec_fee']:.4f}, TAF ${fill_data['finra_taf']:.4f})",
-                            now,
-                        ),
                     )
-                if summary_snapshot is not None:
-                    self._upsert_snapshot_cur(cur, is_pg, aid, uid, today, summary_snapshot, now)
-
-            return {"order": order_row, "fill": fill_row}
+                )
+            if summary_snapshot is not None:
+                self._upsert_snapshot_cur(cur, is_pg, aid, uid, today, summary_snapshot, now)
+            return results
 
         return self._run_tx(_tx)
 
@@ -1511,6 +1620,11 @@ class WorkspaceStore:
             )
             if int(cur.rowcount or 0) == 0:
                 return {"filled": False}
+            ac = str(fill_data.get("asset_class") or "equity")
+            mult = float(fill_data.get("multiplier") or (100.0 if ac == "option" else 1.0))
+            act = str(fill_data.get("action") or "")
+            combo_id = str(fill_data.get("combo_id") or "")
+            opt_meta_json = json.dumps(new_pos_data.get("option_meta") or {}, ensure_ascii=False)
             fill_row = self._exec_returning_cur(
                 cur,
                 is_pg,
@@ -1518,18 +1632,20 @@ class WorkspaceStore:
                 INSERT INTO paper_fills(
                     order_id, account_id, user_id, symbol, side, qty, mark_price, exec_price,
                     notional, commission, sec_fee, finra_taf, slippage_cost, total_fee,
-                    realized_pnl_gross, realized_pnl_net, is_day_trade, strategy_id, filled_at
+                    realized_pnl_gross, realized_pnl_net, is_day_trade, strategy_id,
+                    asset_class, multiplier, action, combo_id, filled_at
                 )
-                VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING *
                 """,
                 """
                 INSERT INTO paper_fills(
                     order_id, account_id, user_id, symbol, side, qty, mark_price, exec_price,
                     notional, commission, sec_fee, finra_taf, slippage_cost, total_fee,
-                    realized_pnl_gross, realized_pnl_net, is_day_trade, strategy_id, filled_at
+                    realized_pnl_gross, realized_pnl_net, is_day_trade, strategy_id,
+                    asset_class, multiplier, action, combo_id, filled_at
                 )
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     oid,
@@ -1550,6 +1666,10 @@ class WorkspaceStore:
                     float(fill_data.get("realized_pnl_net", 0.0)),
                     1 if fill_data.get("is_day_trade") else 0,
                     str(fill_data.get("strategy_id") or ""),
+                    ac,
+                    mult,
+                    act,
+                    combo_id,
                     now,
                 ),
                 "SELECT * FROM paper_fills WHERE id = ?",
@@ -1562,13 +1682,19 @@ class WorkspaceStore:
                 cur.execute(
                     self._fmt_sql(
                         """
-                        INSERT INTO paper_positions(account_id, user_id, symbol, qty, avg_cost, realized_pnl, lots_json, updated_at)
-                        VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO paper_positions(
+                            account_id, user_id, symbol, qty, avg_cost, realized_pnl,
+                            lots_json, asset_class, multiplier, option_meta_json, updated_at
+                        )
+                        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(account_id, symbol) DO UPDATE SET
                             qty = excluded.qty,
                             avg_cost = excluded.avg_cost,
                             realized_pnl = excluded.realized_pnl,
                             lots_json = excluded.lots_json,
+                            asset_class = excluded.asset_class,
+                            multiplier = excluded.multiplier,
+                            option_meta_json = excluded.option_meta_json,
                             updated_at = excluded.updated_at
                         """
                     ),
@@ -1580,6 +1706,9 @@ class WorkspaceStore:
                         float(new_pos_data["avg_cost"]),
                         float(new_pos_data["cumulative_realized_pnl"]),
                         json.dumps(new_pos_data["lots"], ensure_ascii=False),
+                        str(new_pos_data.get("asset_class") or ac),
+                        float(new_pos_data.get("multiplier") or mult),
+                        opt_meta_json,
                         now,
                     ),
                 )
@@ -1691,9 +1820,13 @@ class WorkspaceStore:
         symbol: Optional[str] = None,
         strategy_id: Optional[str] = None,
         limit: int = 100,
+        account_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         clauses = ["user_id = ?"]
         args: List[Any] = [int(user_id)]
+        if account_id is not None:
+            clauses.append("account_id = ?")
+            args.append(int(account_id))
         if status:
             clauses.append("status = ?")
             args.append(str(status).strip().lower())
@@ -1715,9 +1848,13 @@ class WorkspaceStore:
         symbol: Optional[str] = None,
         strategy_id: Optional[str] = None,
         limit: int = 100,
+        account_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         clauses = ["user_id = ?"]
         args: List[Any] = [int(user_id)]
+        if account_id is not None:
+            clauses.append("account_id = ?")
+            args.append(int(account_id))
         if symbol:
             clauses.append("UPPER(symbol) = ?")
             args.append(str(symbol).strip().upper())
@@ -1730,18 +1867,27 @@ class WorkspaceStore:
             tuple(args),
         )
 
-    def list_paper_ledger(self, user_id: int, limit: int = 100) -> List[Dict[str, Any]]:
+    def list_paper_ledger(self, user_id: int, limit: int = 100, account_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        if account_id is not None:
+            return self._fetchall(
+                "SELECT * FROM paper_cash_ledger WHERE user_id = ? AND account_id = ? ORDER BY id DESC LIMIT ?",
+                (int(user_id), int(account_id), max(1, min(500, int(limit)))),
+            )
         return self._fetchall(
             "SELECT * FROM paper_cash_ledger WHERE user_id = ? ORDER BY id DESC LIMIT ?",
             (int(user_id), max(1, min(500, int(limit)))),
         )
 
-    def list_paper_equity_snapshots(self, user_id: int, limit: int = 365) -> List[Dict[str, Any]]:
-        rows = self._fetchall(
+    def list_paper_equity_snapshots(self, user_id: int, limit: int = 365, account_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        if account_id is not None:
+            return self._fetchall(
+                "SELECT * FROM paper_equity_snapshots WHERE user_id = ? AND account_id = ? ORDER BY snap_date ASC LIMIT ?",
+                (int(user_id), int(account_id), max(1, min(1000, int(limit)))),
+            )
+        return self._fetchall(
             "SELECT * FROM paper_equity_snapshots WHERE user_id = ? ORDER BY snap_date ASC LIMIT ?",
             (int(user_id), max(1, min(1000, int(limit)))),
         )
-        return rows
 
     # ── Phase 3: Versioned User Python Strategies & Reviews ──
     @staticmethod

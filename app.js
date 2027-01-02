@@ -651,11 +651,18 @@ function onSelectSymbol(sym, displayName) {
 
 function openPaperTrade(sym, side, strategyId) {
   const target = sym || state.symbol;
-  switchMainTab('paper');
   if (window.PaperTradingModule && typeof window.PaperTradingModule.openTradeTicket === 'function') {
     window.PaperTradingModule.openTradeTicket(target, side || 'buy', strategyId);
   }
+  switchMainTab('paper');
 }
+
+window.openPaperOptionTrade = function (underlying, contractSymbol, side) {
+  if (window.PaperTradingModule && typeof window.PaperTradingModule.openOptionTrade === 'function') {
+    window.PaperTradingModule.openOptionTrade(underlying, contractSymbol, side || 'buy');
+  }
+  switchMainTab('paper');
+};
 
 function switchMainTab(tabId) {
   state.mainTab = tabId;

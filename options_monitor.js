@@ -771,6 +771,7 @@
               <input class="om-input" type="number" min="1" max="500" value="${a.qty}" onchange="window.OptionsMonitorModule.setPayoffQty(this.value)" />
               <span class="om-muted">= ${a.qty * 100} 股</span>
             </label>
+            <button type="button" class="pt-mini-btn" onclick="window.openPaperOptionTrade && window.openPaperOptionTrade('${esc(c.underlying)}', '${esc(c.contract_symbol)}', '${a.isBuy ? 'buy' : 'sell'}')"><i class="fas fa-bolt"></i> 模拟盘下单</button>
           </div>
         </div>
 
