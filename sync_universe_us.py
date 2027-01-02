@@ -108,10 +108,10 @@ def fetch_us_listing(max_symbols: int, r2: r2s.R2LakeClient) -> List[Dict[str, s
                 "ex": ex,
             }
 
-    # Put core symbols first, then ETFs, then alphabetical stocks (up to max_symbols)
+    # Put core symbols first, then regular US stocks, then ETFs (up to max_symbols)
     all_list = list(items.values())
     pset = set(priority_syms)
-    all_list.sort(key=lambda x: (0 if x["s"] in pset else (1 if x["m"] == "us_etf" else 2), x["s"]))
+    all_list.sort(key=lambda x: (0 if x["s"] in pset else (1 if x["m"] == "us_stock" else 2), x["s"]))
     return all_list[: max(100, int(max_symbols))]
 
 
