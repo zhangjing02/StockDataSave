@@ -11,6 +11,7 @@ import argparse
 import os
 import sys
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Tuple
 
@@ -22,7 +23,7 @@ import r2_storage as r2s
 import options_fetcher as opt
 
 DEFAULT_SYMBOLS = "SPY,QQQ,NVDA,AAPL,TSLA,MSFT,META,AMZN,AMD,PLTR"
-DEFAULT_SCHEMAS = ("ohlcv-1d", "statistics", "definition")
+DEFAULT_SCHEMAS = ("ohlcv-1d", "statistics")
 
 
 def _check_cost_fuse(total_cost: float, max_cost_usd: float) -> None:
@@ -185,12 +186,23 @@ def _backfill_symbol(
     sum_by_dt = {str(r["dt"])[:10]: r for r in existing_sums if r.get("dt")}
 
     sorted_dts = sorted(by_dt.keys())
+    upload_items: List[Tuple[str, Any]] = []
     for dt_s in sorted_dts:
         day_rows = by_dt[dt_s]
         opt.enrich_changes(day_rows, prev_rows)
-        r2_client.put_parquet_table(f"options/chains/dt={dt_s}/{sym}.parquet", opt.rows_to_chain_table(day_rows))
+        upload_items.append((dt_s, opt.rows_to_chain_table(day_rows)))
         sum_by_dt[dt_s] = opt.compute_symbol_summary(day_rows, dt_s, sym, "databento_eod")
         prev_rows = day_rows
+
+    if upload_items:
+        def _upload_one(item: Tuple[str, Any]) -> None:
+            dt_key, table = item
+            r2_client.put_parquet_table(f"options/chains/dt={dt_key}/{sym}.parquet", table)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futs = [pool.submit(_upload_one, item) for item in upload_items]
+            for fut in as_completed(futs):
+                fut.result()
 
     merged_sums = [sum_by_dt[d] for d in sorted(sum_by_dt.keys())]
     r2_client.put_parquet_table(sum_key, opt.rows_to_summary_table(merged_sums))
@@ -225,8 +237,23 @@ def main() -> None:
     schemas = tuple(s.strip() for s in args.schemas.split(",") if s.strip())
     db_client = _load_databento_client(api_key)
 
-    print(f"[Databento Estimate] OPRA.PILLAR symbols={symbols} range={args.start}..{args.end} schemas={schemas}", flush=True)
-    total_cost, _breakdown = estimate_costs(db_client, symbols, args.start, args.end, schemas)
+    effective_start = args.start
+    effective_end = args.end
+    try:
+        rng = db_client.metadata.get_dataset_range(dataset="OPRA.PILLAR")
+        avail_start = str((rng or {}).get("start") or "")[:10]
+        avail_end = str((rng or {}).get("end") or "")[:10]
+        print(f"[Databento Dataset Range] OPRA.PILLAR start={avail_start} end={avail_end}", flush=True)
+        if avail_start and effective_start < avail_start:
+            effective_start = avail_start
+        if avail_end and effective_end > avail_end:
+            print(f"[Databento Range Clamp] Clamping --end {effective_end} -> {avail_end}", flush=True)
+            effective_end = avail_end
+    except Exception as exc:
+        print(f"[WARN] get_dataset_range failed: {exc}", flush=True)
+
+    print(f"[Databento Estimate] OPRA.PILLAR symbols={symbols} range={effective_start}..{effective_end} schemas={schemas}", flush=True)
+    total_cost, _breakdown = estimate_costs(db_client, symbols, effective_start, effective_end, schemas)
     print(f"[Databento Total Estimated Cost] ${total_cost:.4f} (safety fuse --max-cost-usd=${args.max_cost_usd:.2f})", flush=True)
 
     if not args.execute:
@@ -243,7 +270,7 @@ def main() -> None:
     for sym in symbols:
         bars, _ = r2_client.get_bars(sym, tf="1d", local_data_dir=data_dir)
         spot_by_dt = {str(b["date"])[:10]: float(b["close"]) for b in bars}
-        total_days += _backfill_symbol(db_client, r2_client, sym, args.start, args.end, spot_by_dt, risk_free)
+        total_days += _backfill_symbol(db_client, r2_client, sym, effective_start, effective_end, spot_by_dt, risk_free)
     print(f"[Databento Backfill Done] symbols={len(symbols)} total_chain_days={total_days} ts={datetime.now(timezone.utc).isoformat()}", flush=True)
 
 
