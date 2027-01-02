@@ -701,13 +701,18 @@
       { key: 'be', px: a.breakeven, label: `平衡 $${a.breakeven.toFixed(2)}`, color: '#fbbf24', dash: '5,2', row: 2 },
     ].filter((m) => m.px >= a.pMin && m.px <= a.pMax).sort((x, y) => x.px - y.px);
 
-    const markerSvg = rawMarkers.map((m, idx) => {
+    const laneRight = [-999, -999, -999];
+    const markerSvg = rawMarkers.map((m) => {
       const mx = xOf(m.px);
-      const prev = idx > 0 ? xOf(rawMarkers[idx - 1].px) : -999;
-      const closePrev = Math.abs(mx - prev) < 76;
-      const yTxt = padT + 12 + (closePrev ? 16 * ((idx % 2) + 1) : 0);
-      const anchor = mx < padL + 58 ? 'start' : (mx > W - padR - 58 ? 'end' : 'middle');
+      const anchor = mx < padL + 62 ? 'start' : (mx > W - padR - 62 ? 'end' : 'middle');
       const tx = anchor === 'start' ? mx + 4 : (anchor === 'end' ? mx - 4 : mx);
+      const estW = Math.max(66, String(m.label || '').length * 8.5);
+      const labelLeft = anchor === 'start' ? tx : (anchor === 'end' ? tx - estW : tx - estW / 2);
+      const labelRight = labelLeft + estW;
+      let lane = 0;
+      while (lane < laneRight.length - 1 && laneRight[lane] + 8 >= labelLeft) lane++;
+      laneRight[lane] = labelRight;
+      const yTxt = padT + 12 + lane * 15;
       return `<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${padT + plotH}" stroke="${m.color}" stroke-width="1.35" stroke-dasharray="${m.dash}" /><text x="${tx.toFixed(1)}" y="${yTxt.toFixed(1)}" fill="${m.color}" font-size="10" font-weight="600" text-anchor="${anchor}">${esc(m.label)}</text>`;
     }).join('');
 

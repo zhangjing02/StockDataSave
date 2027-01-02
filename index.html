@@ -165,6 +165,7 @@
       <!-- Main Panel -->
       <main class="glass-main">
         <div id="tabChart" class="chart-tab-content" style="display:block;">
+        <div class="chart-page-shell">
         <header class="main-header">
           <div class="header-left">
              <span id="headerSymbolName" class="header-ticker">Apple Inc. (AAPL)</span>
@@ -294,6 +295,7 @@
     </div>
           </div>
         </div>
+        </div>
 
           <!-- Paper Trading Tab (Phase 2) -->
           <div id="tabPaper" class="chart-tab-content paper-trading-page" style="display:none;"></div>
@@ -397,7 +399,10 @@
           <div id="tabNews" class="chart-tab-content" style="display:none;">
             <div class="news-container">
               <div class="news-header-strip">
-                <h2><i class="fas fa-newspaper"></i> 每日深度财经简报 (AI 聚合)</h2>
+                <h2>
+                  <button type="button" class="btn btn-sm btn-outline" style="margin-right:10px;" onclick="switchMainTab('chart')"><i class="fas fa-arrow-left"></i> 返回图表</button>
+                  <i class="fas fa-newspaper"></i> 每日深度财经简报 (AI 聚合)
+                </h2>
                 <button class="news-refresh-btn" onclick="loadNews()"><i class="fas fa-sync-alt"></i> 刷新</button>
               </div>
               <div id="newsContent" class="news-content-area">

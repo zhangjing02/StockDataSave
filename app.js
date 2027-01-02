@@ -143,7 +143,7 @@ function bootstrap() {
     window.QuantApi.getJson('/api/v1/market/universe/stats').then(st => {
       if (st && st.total_symbols > 0) {
         const inp = document.getElementById('symbolSearch');
-        if (inp) inp.placeholder = `搜索全市场 ${Number(st.total_symbols).toLocaleString('en-US')} 只标的...`;
+        if (inp) inp.placeholder = `搜索 ${Number(st.total_symbols).toLocaleString('en-US')} 只标的...`;
       }
     }).catch(() => {});
   }
@@ -683,8 +683,11 @@ function switchMainTab(tabId) {
   if(tabId === 'chart') {
     // Refresh chart size
     setTimeout(() => {
-      if(chart) chart.applyOptions({ width: document.getElementById('chartContainer').clientWidth });
-    }, 100);
+      const box = document.getElementById('chartContainer');
+      if (chart && box && box.clientWidth > 0 && box.clientHeight > 0) {
+        chart.applyOptions({ width: box.clientWidth, height: box.clientHeight });
+      }
+    }, 80);
   } else if (tabId === 'paper') {
     if (window.PaperTradingModule) {
       window.PaperTradingModule.ensureSymbolSynced(state.symbol);
@@ -961,12 +964,26 @@ function initChart() {
         });
     });
 
-    window.addEventListener('resize', () => {
-      if (chart && container) {
-        chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
-        // Redraw chips on resize
-        loadChips(state.symbol);
+    let chipResizeTimer = null;
+    const applyChartSize = () => {
+      if (!chart || !container) return;
+      const w = Math.floor(container.clientWidth);
+      const h = Math.floor(container.clientHeight);
+      if (w > 0 && h > 0) {
+        chart.applyOptions({ width: w, height: h });
       }
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        applyChartSize();
+        if (chipResizeTimer) clearTimeout(chipResizeTimer);
+        chipResizeTimer = setTimeout(() => loadChips(state.symbol), 120);
+      });
+      ro.observe(container);
+    }
+    window.addEventListener('resize', () => {
+      applyChartSize();
+      loadChips(state.symbol);
     });
     
     resolveChartReady();
@@ -2914,11 +2931,17 @@ async function loadNews() {
     }
 
     const title = `<div class="news-meta">简报日期：${matchedDate}</div>`;
+    // Sanitize broken Python-dict URL syntax before markdown parsing
+    const cleanedMd = markdown.replace(/\]\(\{\s*['"]url['"]\s*:\s*['"]([^'"]+)['"][^}]*\}\)/g, ']($1)');
     // Use marked if available, otherwise fallback to simple pre-wrap
     if (window.marked) {
-      newsContainer.innerHTML = `${title}<div class="markdown-body">${marked.parse(markdown)}</div>`;
+      newsContainer.innerHTML = `${title}<div class="markdown-body">${marked.parse(cleanedMd)}</div>`;
+      newsContainer.querySelectorAll('.markdown-body a').forEach(a => {
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener noreferrer');
+      });
     } else {
-      newsContainer.innerHTML = `${title}<pre style="white-space: pre-wrap; color: var(--text-primary); font-family: inherit;">${markdown}</pre>`;
+      newsContainer.innerHTML = `${title}<pre style="white-space: pre-wrap; color: var(--text-primary); font-family: inherit;">${cleanedMd}</pre>`;
     }
   } catch (e) {
     console.error('[News] Load error:', e);

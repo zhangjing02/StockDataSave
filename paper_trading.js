@@ -1395,13 +1395,21 @@ print(requests.post(f"{API_BASE}/api/v1/paper/orders", json=order, headers=HEADE
 
     if (!isLoggedIn()) {
       container.innerHTML = `
-        <div class="pt-gate-card">
-          <div class="pt-gate-icon"><i class="fas fa-wallet"></i></div>
-          <h2>多市场模拟盘交易引擎 (美股/期权 · A股 · 币圈)</h2>
-          <p>登录后即可拥有三套完全隔离的云端模拟盘账户，支持美股正股与期权单腿/组合单、A股 100股/手与 T+1 印花税规则、币圈小数份额 24/7 T+0 交易，以及跨市场收益率对比。</p>
-          <div class="pt-gate-btns">
-            <button type="button" class="pt-btn ok" onclick="window.AuthModule && window.AuthModule.openModal('login')">立即登录</button>
-            <button type="button" class="pt-btn ghost" onclick="window.AuthModule && window.AuthModule.openModal('register')">免费注册账户</button>
+        <div class="pt-gate-wrap">
+          <div class="pt-header-row">
+            <h2>
+              <button type="button" class="btn btn-sm btn-outline" style="margin-right:10px;" onclick="switchMainTab('chart')"><i class="fas fa-arrow-left"></i> 返回图表</button>
+              <i class="fas fa-wallet"></i> 多市场模拟盘交易引擎
+            </h2>
+          </div>
+          <div class="pt-gate-card">
+            <div class="pt-gate-icon"><i class="fas fa-wallet"></i></div>
+            <h2>美股/期权 · A股 · 币圈 隔离模拟盘</h2>
+            <p>登录后启用三套独立云端账户，支持美股期权单腿/组合单、A股 T+1 印花税与币圈 24/7 T+0 小数份额交易及跨市场收益对比。</p>
+            <div class="pt-gate-btns">
+              <button type="button" class="pt-btn ok" onclick="window.AuthModule && window.AuthModule.openModal('login')">立即登录</button>
+              <button type="button" class="pt-btn ghost" onclick="window.AuthModule && window.AuthModule.openModal('register')">免费注册账户</button>
+            </div>
           </div>
         </div>
       `;
