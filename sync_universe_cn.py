@@ -56,41 +56,35 @@ def fetch_cn_listing(max_symbols: int, r2: r2s.R2LakeClient) -> List[Dict[str, s
     for sym, name, mkt in CORE_CN_SEEDS:
         items[sym] = {"s": sym, "n": name, "m": mkt, "ex": "SSE" if sym.endswith(".SS") else "SZSE"}
 
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://finance.sina.com.cn/",
+    }
     pages = max(1, (int(max_symbols) + 99) // 100)
+
+    # Source 1: Sina Finance hs_a sorted by turnover (fast, high uptime, zero key)
     try:
         for pn in range(1, pages + 1):
             resp = requests.get(
-                "https://push2.eastmoney.com/api/qt/clist/get",
-                params={
-                    "pn": pn,
-                    "pz": 100,
-                    "po": 1,
-                    "np": 1,
-                    "fltt": 2,
-                    "invt": 2,
-                    "fid": "f6",  # Sort by turnover desc (most liquid A-shares first)
-                    "fs": "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",
-                    "fields": "f12,f13,f14,f2,f6",
-                },
+                "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData",
+                params={"page": pn, "num": 100, "sort": "amount", "asc": 0, "node": "hs_a"},
                 headers=headers,
                 timeout=12,
             )
             if resp.status_code != 200:
                 break
-            diff = ((resp.json().get("data") or {}).get("diff")) or []
-            if not diff:
+            rows = resp.json()
+            if not isinstance(rows, list) or not rows:
                 break
-            for row in diff:
-                code = str(row.get("f12") or "").strip()
-                mkt_id = row.get("f13")
-                name = str(row.get("f14") or code).strip()
-                if len(code) != 6 or not code.isdigit():
+            for row in rows:
+                raw_s = str(row.get("symbol") or "").lower().strip()
+                name = str(row.get("name") or raw_s).strip()
+                if len(raw_s) != 8 or raw_s[:2] not in ("sh", "sz"):
                     continue
                 if "ST" in name.upper():
                     continue
-                suffix = ".SS" if str(mkt_id) == "1" else ".SZ"
-                sym = code + suffix
+                suffix = ".SS" if raw_s.startswith("sh") else ".SZ"
+                sym = raw_s[2:] + suffix
                 if sym not in items:
                     items[sym] = {
                         "s": sym,
@@ -100,11 +94,61 @@ def fetch_cn_listing(max_symbols: int, r2: r2s.R2LakeClient) -> List[Dict[str, s
                     }
             if len(items) >= max_symbols:
                 break
-            time.sleep(0.12)
+            time.sleep(0.15)
     except Exception as exc:
-        print(f"  [WARN] Eastmoney listing fallback triggered: {exc}", flush=True)
+        print(f"  [WARN] Sina hs_a listing failed: {exc}", flush=True)
 
-    # Fallback to existing R2 CN catalog if Eastmoney unreachable
+    # Source 2: Eastmoney push2delay/push2 fallback
+    if len(items) < min(200, max_symbols):
+        em_headers = {"User-Agent": headers["User-Agent"], "Referer": "https://quote.eastmoney.com/"}
+        for em_url in ("https://push2delay.eastmoney.com/api/qt/clist/get", "https://push2.eastmoney.com/api/qt/clist/get"):
+            try:
+                for pn in range(1, pages + 1):
+                    resp = requests.get(
+                        em_url,
+                        params={
+                            "pn": pn,
+                            "pz": 100,
+                            "po": 1,
+                            "np": 1,
+                            "fltt": 2,
+                            "invt": 2,
+                            "fid": "f6",
+                            "fs": "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23",
+                            "fields": "f12,f13,f14,f2,f6",
+                        },
+                        headers=em_headers,
+                        timeout=12,
+                    )
+                    if resp.status_code != 200:
+                        break
+                    diff = ((resp.json().get("data") or {}).get("diff")) or []
+                    if not diff:
+                        break
+                    for row in diff:
+                        code = str(row.get("f12") or "").strip()
+                        mkt_id = row.get("f13")
+                        name = str(row.get("f14") or code).strip()
+                        if len(code) != 6 or not code.isdigit() or "ST" in name.upper():
+                            continue
+                        suffix = ".SS" if str(mkt_id) == "1" else ".SZ"
+                        sym = code + suffix
+                        if sym not in items:
+                            items[sym] = {
+                                "s": sym,
+                                "n": name[:40],
+                                "m": "cn_stock",
+                                "ex": "SSE" if suffix == ".SS" else "SZSE",
+                            }
+                    if len(items) >= max_symbols:
+                        break
+                    time.sleep(0.15)
+                if len(items) >= min(200, max_symbols):
+                    break
+            except Exception as exc:
+                print(f"  [WARN] Eastmoney fallback ({em_url}) failed: {exc}", flush=True)
+
+    # Source 3: Existing R2 CN catalog fallback
     if len(items) <= len(CORE_CN_SEEDS):
         prev, _ = r2.get_json("universe/cn_catalog.json")
         if isinstance(prev, list):
