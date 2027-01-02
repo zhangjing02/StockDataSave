@@ -176,9 +176,15 @@ def bars_to_parquet_bytes(bars: List[Dict[str, Any]], include_symbol: Optional[s
     return buf.getvalue()
 
 
-def parquet_bytes_to_bars(raw_bytes: bytes) -> List[Dict[str, Any]]:
-    """Deserialize Parquet bytes back to canonical bar dicts."""
-    table = pq.read_table(io.BytesIO(raw_bytes))
+def parquet_bytes_to_bars(raw_bytes: bytes, symbol_filter: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Deserialize Parquet bytes back to canonical bar dicts (with optional predicate pushdown)."""
+    if symbol_filter:
+        sym = str(symbol_filter).strip().upper()
+        table = pq.read_table(io.BytesIO(raw_bytes), filters=[("symbol", "=", sym)])
+    else:
+        table = pq.read_table(io.BytesIO(raw_bytes))
+    if table.num_rows == 0:
+        return []
     dates = table.column("date").to_pylist()
     times = table.column("time").to_pylist()
     opens = table.column("open").to_pylist()
@@ -198,6 +204,84 @@ def parquet_bytes_to_bars(raw_bytes: bytes) -> List[Dict[str, Any]]:
         }
         for i in range(len(times))
     ]
+
+
+def us_universe_shard_key(symbol: str) -> str:
+    sym = str(symbol or "").strip().upper()
+    ch = sym[0] if sym and "A" <= sym[0] <= "Z" else "OTHER"
+    return f"universe/us_1d/{ch}.parquet"
+
+
+def cn_universe_shard_key(symbol: str) -> str:
+    sym = str(symbol or "").strip().upper()
+    code = sym.split(".", 1)[0]
+    digit = code[-1] if code and code[-1].isdigit() else "0"
+    return f"universe/cn_1d/{digit}.parquet"
+
+
+def universe_shard_key_for_symbol(symbol: str) -> str:
+    sym = str(symbol or "").strip().upper()
+    if sym.endswith((".SS", ".SZ")):
+        return cn_universe_shard_key(sym)
+    return us_universe_shard_key(sym)
+
+
+def resample_daily_bars(bars: List[Dict[str, Any]], tf: str) -> List[Dict[str, Any]]:
+    """Resample canonical daily bars into 1wk / 1mo / 3mo / 1y OHLCV bars."""
+    if not bars or tf not in ("1wk", "1mo", "3mo", "1y"):
+        return bars if tf == "1d" else []
+
+    buckets: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    for b in bars:
+        dt_str = str(b.get("date") or "")[:10]
+        if len(dt_str) < 10:
+            continue
+        try:
+            dt = datetime.strptime(dt_str, "%Y-%m-%d")
+        except ValueError:
+            continue
+        if tf == "1wk":
+            iso = dt.isocalendar()
+            key = f"{iso[0]}-W{iso[1]:02d}"
+        elif tf == "1mo":
+            key = dt_str[:7]
+        elif tf == "3mo":
+            q = (dt.month - 1) // 3 + 1
+            key = f"{dt.year}-Q{q}"
+        else:
+            key = dt_str[:4]
+
+        o = float(b["open"])
+        h = float(b["high"])
+        l = float(b["low"])
+        c = float(b["close"])
+        v = float(b.get("volume", 0.0))
+        ts = int(b["time"])
+
+        if key not in buckets:
+            buckets[key] = {
+                "date": dt_str,
+                "time": ts,
+                "open": o,
+                "high": h,
+                "low": l,
+                "close": c,
+                "volume": v,
+            }
+            order.append(key)
+        else:
+            cur = buckets[key]
+            cur["date"] = dt_str
+            cur["time"] = ts
+            if h > cur["high"]:
+                cur["high"] = h
+            if l < cur["low"]:
+                cur["low"] = l
+            cur["close"] = c
+            cur["volume"] += v
+
+    return [buckets[k] for k in order]
 
 
 class R2LakeClient:
@@ -387,8 +471,88 @@ class R2LakeClient:
 
         return None, "missing"
 
+    def delete_key(self, rel_key: str) -> None:
+        full = self._full_key(rel_key)
+        self._client().delete_object(Bucket=self.bucket, Key=full)
+        self.invalidate(rel_key)
+
+    def get_1m_cache_stats(self, max_cache_mb: float = 300.0) -> Dict[str, Any]:
+        if not self.is_configured():
+            return {"objects": 0, "total_mb": 0.0, "cap_mb": float(max_cache_mb)}
+        full_prefix = f"{self.prefix}/bars/1m_cache/"
+        s3 = self._client()
+        paginator = s3.get_paginator("list_objects_v2")
+        cnt = 0
+        total_bytes = 0
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=full_prefix):
+            for obj in page.get("Contents", []):
+                cnt += 1
+                total_bytes += int(obj.get("Size", 0))
+        return {
+            "objects": cnt,
+            "total_mb": round(total_bytes / (1024 * 1024), 2),
+            "cap_mb": float(max_cache_mb),
+        }
+
+    def put_1m_cache_bars(self, symbol: str, bars: List[Dict[str, Any]], max_cache_mb: float = 300.0) -> Dict[str, Any]:
+        sym = str(symbol or "").strip().upper()
+        rel = f"bars/1m_cache/{sym}.parquet"
+        raw = bars_to_parquet_bytes(bars)
+        self.put_bytes(rel, raw, content_type="application/octet-stream")
+
+        evicted = 0
+        total_bytes = 0
+        try:
+            full_prefix = f"{self.prefix}/bars/1m_cache/"
+            base_prefix = f"{self.prefix}/"
+            s3 = self._client()
+            paginator = s3.get_paginator("list_objects_v2")
+            items = []
+            for page in paginator.paginate(Bucket=self.bucket, Prefix=full_prefix):
+                for obj in page.get("Contents", []):
+                    k = str(obj.get("Key", ""))
+                    sz = int(obj.get("Size", 0))
+                    lm = obj.get("LastModified")
+                    items.append((k, sz, lm))
+                    total_bytes += sz
+            cap_bytes = int(float(max_cache_mb) * 1024 * 1024)
+            target_bytes = int(cap_bytes * 0.85)
+            if total_bytes > cap_bytes:
+                items.sort(key=lambda x: x[2] or datetime.min.replace(tzinfo=timezone.utc))
+                for k, sz, _lm in items:
+                    if total_bytes <= target_bytes:
+                        break
+                    if k.startswith(base_prefix) and not k.endswith(f"/{sym}.parquet"):
+                        s3.delete_object(Bucket=self.bucket, Key=k)
+                        self.invalidate(k[len(base_prefix):])
+                        total_bytes -= sz
+                        evicted += 1
+        except Exception:
+            pass
+
+        return {
+            "key": rel,
+            "bytes": len(raw),
+            "evicted": evicted,
+            "cache_total_mb": round(total_bytes / (1024 * 1024), 2),
+        }
+
+    def get_universe_catalog(self) -> List[Dict[str, Any]]:
+        data, _src = self.get_json("universe/catalog.json")
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict) and isinstance(data.get("items"), list):
+            return data["items"]
+        return []
+
+    def get_universe_stats(self) -> Dict[str, Any]:
+        data, _src = self.get_json("universe/stats.json")
+        return data if isinstance(data, dict) else {}
+
     def get_bars(self, symbol: str, tf: str = "1d", local_data_dir: Optional[str] = None) -> Tuple[List[Dict[str, Any]], str]:
-        rel = f"bars/{tf}/{symbol}.parquet"
+        sym = str(symbol or "").strip()
+        sym_up = sym.upper()
+        rel = f"bars/{tf}/{sym}.parquet"
         ck = f"bars:{rel}"
         hit, val = self._cache_get(ck)
         if hit:
@@ -396,14 +560,49 @@ class R2LakeClient:
 
         if self.is_configured():
             raw = self.get_bytes(rel)
+            if raw is None and sym_up != sym:
+                raw = self.get_bytes(f"bars/{tf}/{sym_up}.parquet")
             if raw is not None:
                 bars = parquet_bytes_to_bars(raw)
                 if bars:
                     self._cache_set(ck, bars)
                     return bars, "r2"
 
+            # Phase 4: Sharded full-market daily lookup with PyArrow predicate pushdown
+            if tf == "1d":
+                ukey = f"bars:univ:{sym_up}"
+                uhit, uval = self._cache_get(ukey)
+                if uhit:
+                    return uval, "r2_universe"
+                shard_rel = universe_shard_key_for_symbol(sym_up)
+                shard_raw = self.get_bytes(shard_rel)
+                if shard_raw is not None:
+                    bars = parquet_bytes_to_bars(shard_raw, symbol_filter=sym_up)
+                    if bars:
+                        bars.sort(key=lambda b: b["time"])
+                        self._cache_set(ukey, bars)
+                        return bars, "r2_universe"
+
+            # Phase 4: On-the-fly resampling for higher timeframes of universe tickers
+            if tf in ("1wk", "1mo", "3mo", "1y"):
+                daily_bars, dsrc = self.get_bars(sym, tf="1d", local_data_dir=local_data_dir)
+                if daily_bars:
+                    resamp = resample_daily_bars(daily_bars, tf)
+                    if resamp:
+                        self._cache_set(ck, resamp)
+                        return resamp, dsrc
+
+            # Phase 4: On-demand LRU 1m cache lookup
+            if tf == "1m":
+                c_raw = self.get_bytes(f"bars/1m_cache/{sym_up}.parquet")
+                if c_raw is not None:
+                    bars = parquet_bytes_to_bars(c_raw)
+                    if bars:
+                        self._cache_set(ck, bars)
+                        return bars, "r2_1m_cache"
+
         data_dir = local_data_dir or os.path.join(SCRIPT_DIR, "data")
-        csv_path = os.path.join(data_dir, f"{symbol}_{tf}.csv")
+        csv_path = os.path.join(data_dir, f"{sym}_{tf}.csv")
         if os.path.isfile(csv_path):
             bars = load_bars_csv_any_tf(csv_path, tf=tf)
             return bars, "local"

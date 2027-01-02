@@ -1,0 +1,76 @@
+name: Full-Market Universe Sync (US + A-Shares)
+
+on:
+  schedule:
+    # Weekdays after US close (21:45 UTC)
+    - cron: '45 21 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'backfill or incremental'
+        required: true
+        default: 'incremental'
+        type: choice
+        options:
+          - incremental
+          - backfill
+      markets:
+        description: 'all, us, or cn'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - us
+          - cn
+      max_us:
+        description: 'Max US stocks/ETFs'
+        required: false
+        default: '4500'
+      max_cn:
+        description: 'Max liquid A-shares'
+        required: false
+        default: '900'
+
+jobs:
+  sync-universe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Sync US Universe (Free Alpaca SIP batch 100/req)
+        if: github.event_name == 'schedule' || inputs.markets == 'all' || inputs.markets == 'us'
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PREFIX: ${{ secrets.R2_PREFIX }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          python sync_universe_us.py --mode "${{ inputs.mode || 'incremental' }}" --max-symbols "${{ inputs.max_us || '4500' }}" --batch-size 100
+
+      - name: Sync A-Share Universe (Free Eastmoney + Tencent qfq)
+        if: github.event_name == 'schedule' || inputs.markets == 'all' || inputs.markets == 'cn'
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PREFIX: ${{ secrets.R2_PREFIX }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          python sync_universe_cn.py --mode "${{ inputs.mode || 'incremental' }}" --max-symbols "${{ inputs.max_cn || '900' }}" --workers 12

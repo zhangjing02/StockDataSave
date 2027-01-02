@@ -140,6 +140,12 @@ function bootstrap() {
   initChart();
   if (window.QuantApi && typeof window.QuantApi.checkHealth === 'function') {
     window.QuantApi.checkHealth();
+    window.QuantApi.getJson('/api/v1/market/universe/stats').then(st => {
+      if (st && st.total_symbols > 0) {
+        const inp = document.getElementById('symbolSearch');
+        if (inp) inp.placeholder = `搜索全市场 ${Number(st.total_symbols).toLocaleString('en-US')} 只标的...`;
+      }
+    }).catch(() => {});
   }
   if (window.LowerShadowModule && typeof window.LowerShadowModule.initRemoteData === 'function') {
     window.LowerShadowModule.initRemoteData();
@@ -199,14 +205,78 @@ results = [
 if (document.readyState === 'loading') { window.addEventListener('DOMContentLoaded', bootstrap); } 
 else { bootstrap(); }
 
-// ── Asset Selection Logic (Search Dropdown as Selector) ────────────────
+// ── Asset Selection Logic (Watchlist + Full-Market Universe Search) ──
+let _univSearchTimer = null;
+let _univSearchSeq = 0;
+
+const MKT_BADGE_MAP = {
+  us_stock: '美股',
+  us_etf: '美ETF',
+  cn_stock: 'A股',
+  cn_etf: 'A股ETF',
+  crypto: '加密',
+};
+
 function onSearchFocus() {
-  renderSearchDropdown('');
+  renderSearchDropdown(state.searchKeyword || '');
 }
 
 function onSearchInput(val) {
-  state.searchKeyword = (val || '').toLowerCase();
+  const q = (val || '').trim();
+  state.searchKeyword = q.toLowerCase();
   renderSearchDropdown(state.searchKeyword);
+  if (_univSearchTimer) clearTimeout(_univSearchTimer);
+  if (q.length >= 1 && window.QuantApi && typeof window.QuantApi.getJson === 'function') {
+    const seq = ++_univSearchSeq;
+    _univSearchTimer = setTimeout(async () => {
+      const data = await window.QuantApi.getJson(`/api/v1/market/search?q=${encodeURIComponent(q)}&limit=25`);
+      if (seq !== _univSearchSeq) return;
+      appendUniverseSearchResults(data, q);
+    }, 180);
+  }
+}
+
+function appendUniverseSearchResults(data, query) {
+  const dd = document.getElementById('searchDropdown');
+  if (!dd || dd.style.display === 'none') return;
+  const oldSec = dd.querySelector('.search-universe-section');
+  if (oldSec) oldSec.remove();
+  const emptyEl = dd.querySelector('.search-local-empty');
+  const items = (data && Array.isArray(data.items)) ? data.items : [];
+  if (!items.length) return;
+  if (emptyEl) emptyEl.remove();
+
+  const sec = document.createElement('div');
+  sec.className = 'search-universe-section';
+  const title = document.createElement('div');
+  title.className = 'search-cat-title';
+  title.innerText = `全市场索引 (${Number(data.total_universe || 0).toLocaleString('en-US')} 只)`;
+  sec.appendChild(title);
+
+  items.forEach(it => {
+    const sym = String(it.symbol || '').toUpperCase();
+    const nm = String(it.name || sym);
+    const mkt = MKT_BADGE_MAP[it.market] || it.market || '';
+    const pxStr = it.last_close != null ? `${it.market && it.market.startsWith('cn_') ? '¥' : '$'}${Number(it.last_close).toFixed(2)}` : '';
+    const item = document.createElement('div');
+    item.className = 'search-item';
+    item.onclick = () => {
+      onSelectSymbol(sym, nm);
+      hideSearchDropdown();
+    };
+    item.innerHTML = `
+      <div class="search-item-top">
+        <span class="name">${sym}</span>
+        <span class="search-mkt-badge">${mkt}</span>
+      </div>
+      <div class="search-item-meta">
+        <span class="sub">${nm}</span>
+        ${pxStr ? `<span class="search-px">${pxStr}</span>` : ''}
+      </div>
+    `;
+    sec.appendChild(item);
+  });
+  dd.appendChild(sec);
 }
 
 function renderSearchDropdown(query = '') {
@@ -242,7 +312,7 @@ function renderSearchDropdown(query = '') {
         const item = document.createElement('div');
         item.className = 'search-item';
         item.onclick = () => {
-          onSelectSymbol(sym);
+          onSelectSymbol(sym, CONFIG.names[sym] || sym);
           hideSearchDropdown();
         };
         item.innerHTML = `
@@ -255,7 +325,7 @@ function renderSearchDropdown(query = '') {
   });
 
   if (!hasResults) {
-    dd.innerHTML = '<div style="padding:16px; color:#666; font-size:13px; text-align:center;">未找到匹配资产</div>';
+    dd.innerHTML = `<div class="search-local-empty" style="padding:14px; color:#94a3b8; font-size:12px; text-align:center;">${query ? '正在检索全市场索引...' : '未找到匹配资产'}</div>`;
   }
 }
 
@@ -408,10 +478,13 @@ function renderWatchlist() {
   }
 }
 
-function onSelectSymbol(sym) {
+function onSelectSymbol(sym, displayName) {
   state.symbol = sym;
   currentSymbol = sym;
   window.currentSymbol = sym;
+  if (displayName && !CONFIG.names[sym]) {
+    CONFIG.names[sym] = displayName;
+  }
   if (!state.wlFilter) {
     state.wlCategory = getSymbolCategory(sym);
   }
@@ -462,9 +535,12 @@ function switchMainTab(tabId) {
   navItems.forEach(n => n.classList.remove('active'));
   
   document.getElementById('tab' + tabId.charAt(0).toUpperCase() + tabId.slice(1)).style.display = 'block';
-  // Match nav item index
-  const navIndexMap = { 'chart': 0, 'paper': 1, 'lab': 2, 'lowerShadow': 3, 'eval': 4, 'options': 5, 'news': 6 };
-  if(navItems[navIndexMap[tabId]]) navItems[navIndexMap[tabId]].classList.add('active');
+  // Match nav item explicitly by onclick attribute so order changes never drift
+  const targetTab = tabId === 'strategy' ? 'chart' : tabId;
+  navItems.forEach(n => {
+    const oc = n.getAttribute('onclick') || '';
+    if (oc.includes(`'${targetTab}'`)) n.classList.add('active');
+  });
   
   if(tabId === 'chart') {
     // Refresh chart size

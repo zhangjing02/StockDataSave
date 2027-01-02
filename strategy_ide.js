@@ -873,7 +873,7 @@ json.dumps(_out)
               <div class="pt-kpi"><div class="k-label">胜率 / 盈亏比</div><div class="k-val mono">${Number(m.win_rate_pct || 0).toFixed(1)}%</div><div class="k-sub">PF ${Number(m.profit_factor || 0).toFixed(2)}</div></div>
               <div class="pt-kpi"><div class="k-label">成交笔数 / 换手</div><div class="k-val mono">${m.fills_count || 0} 笔</div><div class="k-sub">换手 ${fmtUsd(m.turnover_notional, 0)}</div></div>
               <div class="pt-kpi"><div class="k-label">总费息与滑点</div><div class="k-val mono">${fmtUsd(Number(m.total_fees || 0) + Number(m.total_slippage || 0))}</div><div class="k-sub">${Number(m.total_cost_bps || 0).toFixed(2)} bps</div></div>
-              <div class="pt-kpi"><div class="k-label">夏普 / 索提诺</div><div class="k-val mono">${Number(m.sharpe || 0).toFixed(2)} / ${Number(m.sortino || 0).toFixed(2)}</div><div class="k-sub">回撤 ${Number(m.max_drawdown_pct || 0).toFixed(2)}%</div></div>
+              <div class="pt-kpi"><div class="k-label">夏普比率</div><div class="k-val mono">${Number(m.sharpe || 0).toFixed(2)}</div><div class="k-sub">索提诺 ${Number(m.sortino || 0).toFixed(2)} · 回撤 ${Number(m.max_drawdown_pct || 0).toFixed(1)}%</div></div>
               <div class="pt-kpi"><div class="k-label">T+0 日内次数</div><div class="k-val mono">${m.day_trades_count || 0}</div><div class="k-sub">涉及 ${(m.symbols_traded || []).length} 只标的</div></div>
             </div>
 

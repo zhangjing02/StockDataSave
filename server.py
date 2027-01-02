@@ -318,6 +318,7 @@ async def api_v1_health():
     stats = r2.get_prefix_stats()
     manifest = stats.get("manifest") or {}
     db_info = store.health_info()
+    u_stats = r2.get_universe_stats()
     return _ok(
         {
             "status": "ok",
@@ -328,6 +329,7 @@ async def api_v1_health():
             "latest_daily_date": manifest.get("latest_daily_date", ""),
             "quant_objects": stats.get("objects", 0),
             "quant_mb": stats.get("total_mb", 0.0),
+            "universe_symbols": int(u_stats.get("total_symbols") or 0),
             "db_ready": bool(db_info.get("connected")),
             "db_backend": db_info.get("backend"),
             "db_connected": bool(db_info.get("connected")),
@@ -469,6 +471,163 @@ async def api_v1_market_watchlist():
     return _ok({"watch_list": wl, "sector_map": sm or {}, "market_info": mi or {}}, source=src)
 
 
+def _fetch_on_demand_1m(symbol: str) -> List[Dict[str, Any]]:
+    """Fetch 7d 1m bars on demand for non-core US tickers (Alpaca SIP first, yfinance fallback)."""
+    sym = str(symbol or "").strip().upper()
+    if not sym or sym.endswith((".SS", ".SZ", "-USD")):
+        return []
+    import requests
+    from datetime import timedelta
+
+    ak = (os.environ.get("ALPACA_API_KEY") or os.environ.get("APCA_API_KEY_ID") or "").strip()
+    sk = (os.environ.get("ALPACA_SECRET_KEY") or os.environ.get("APCA_API_SECRET_KEY") or "").strip()
+    if ak and sk:
+        try:
+            now = datetime.now(timezone.utc)
+            end_iso = (now - timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            start_iso = (now - timedelta(days=7)).strftime("%Y-%m-%dT00:00:00Z")
+            resp = requests.get(
+                "https://data.alpaca.markets/v2/stocks/bars",
+                params={
+                    "symbols": sym,
+                    "timeframe": "1Min",
+                    "start": start_iso,
+                    "end": end_iso,
+                    "adjustment": "all",
+                    "feed": os.environ.get("ALPACA_DATA_FEED", "sip"),
+                    "limit": 10000,
+                },
+                headers={"APCA-API-KEY-ID": ak, "APCA-API-SECRET-KEY": sk},
+                timeout=15,
+            )
+            if resp.status_code == 200:
+                raw_bars = ((resp.json().get("bars") or {}).get(sym)) or []
+                out = []
+                for r in raw_bars:
+                    t_raw = str(r.get("t") or "").replace("T", " ").replace("Z", "")[:19]
+                    if len(t_raw) < 19:
+                        continue
+                    ts = int(datetime.strptime(t_raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
+                    out.append({
+                        "date": t_raw,
+                        "time": ts,
+                        "open": float(r["o"]),
+                        "high": float(r["h"]),
+                        "low": float(r["l"]),
+                        "close": float(r["c"]),
+                        "volume": float(r.get("v", 0.0)),
+                    })
+                if out:
+                    out.sort(key=lambda b: b["time"])
+                    return out
+        except Exception:
+            pass
+    try:
+        import yfinance as yf
+        df = yf.Ticker(sym).history(period="5d", interval="1m", auto_adjust=True)
+        if df is not None and not df.empty:
+            out = []
+            for idx, row in df.iterrows():
+                ts = int(idx.to_pydatetime().astimezone(timezone.utc).timestamp())
+                dt_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                out.append({
+                    "date": dt_str,
+                    "time": ts,
+                    "open": float(row["Open"]),
+                    "high": float(row["High"]),
+                    "low": float(row["Low"]),
+                    "close": float(row["Close"]),
+                    "volume": float(row.get("Volume", 0.0)),
+                })
+            return out
+    except Exception:
+        pass
+    return []
+
+
+@app.get("/api/v1/market/universe/stats")
+async def api_v1_market_universe_stats():
+    stats = dict(r2.get_universe_stats() or {})
+    cache_stats = r2.get_1m_cache_stats(max_cache_mb=300.0)
+    stats["one_min_cache"] = cache_stats
+    return _ok(stats, source="r2" if stats.get("total_symbols") else "empty")
+
+
+@app.get("/api/v1/market/search")
+async def api_v1_market_search(
+    q: str = Query(""),
+    market: str = Query("all"),
+    limit: int = Query(25, ge=1, le=100),
+):
+    query = str(q or "").strip().lower()
+    mkt_filter = str(market or "all").strip().lower()
+    catalog = r2.get_universe_catalog()
+    src = "r2"
+    if not catalog:
+        wl, src = r2.get_json("meta/watch_list.json", os.path.join(SCRIPT_DIR, "watch_list.json"))
+        mi, _ = r2.get_json("meta/market_info.json", os.path.join(DATA_DIR, "market_info.json"))
+        mi = mi if isinstance(mi, dict) else {}
+        catalog = []
+        if isinstance(wl, dict):
+            cmap = {"stocks": ("us_stock", "US"), "etfs": ("us_etf", "US"), "cn_stocks": ("cn_stock", "CN"), "crypto": ("crypto", "CRYPTO")}
+            for k, (mk, ex) in cmap.items():
+                for sym in wl.get(k, []) or []:
+                    su = str(sym).upper()
+                    info = mi.get(sym) or mi.get(su) or {}
+                    catalog.append({"s": su, "n": str(info.get("shortName") or su), "m": mk, "ex": ex, "c": None, "dt": ""})
+
+    ranked: List[Tuple[int, Dict[str, Any]]] = []
+    for item in catalog:
+        sym = str(item.get("s") or "").upper()
+        name = str(item.get("n") or sym)
+        mk = str(item.get("m") or "")
+        if mkt_filter != "all" and mk != mkt_filter:
+            continue
+        if not query:
+            ranked.append((0 if item.get("core") else 5, item))
+            continue
+        sl = sym.lower()
+        nl = name.lower()
+        if sl == query:
+            score = 0
+        elif sl.startswith(query):
+            score = 1
+        elif query in sl:
+            score = 2
+        elif nl.startswith(query):
+            score = 3
+        elif query in nl:
+            score = 4
+        else:
+            continue
+        if item.get("core"):
+            score = max(0, score)
+        ranked.append((score, item))
+
+    ranked.sort(key=lambda pair: (pair[0], 0 if pair[1].get("core") else 1, str(pair[1].get("s") or "")))
+    out_items = [
+        {
+            "symbol": it.get("s"),
+            "name": it.get("n"),
+            "market": it.get("m"),
+            "exchange": it.get("ex"),
+            "last_close": it.get("c"),
+            "last_date": it.get("dt"),
+            "core": bool(it.get("core")),
+        }
+        for _sc, it in ranked[:limit]
+    ]
+    return _ok(
+        {
+            "query": q,
+            "total_universe": len(catalog),
+            "count": len(out_items),
+            "items": out_items,
+        },
+        source=src,
+    )
+
+
 @app.get("/api/v1/market/bars")
 async def api_v1_market_bars(
     symbol: str = Query(..., min_length=1),
@@ -479,6 +638,15 @@ async def api_v1_market_bars(
 ):
     sym = symbol.strip()
     bars, src = r2.get_bars(sym, tf=tf, local_data_dir=DATA_DIR)
+    if not bars and tf == "1m" and r2.is_configured():
+        fetched = _fetch_on_demand_1m(sym)
+        if fetched:
+            try:
+                r2.put_1m_cache_bars(sym, fetched, max_cache_mb=300.0)
+                src = "r2_1m_cache"
+            except Exception:
+                src = "on_demand"
+            bars = fetched
     if not bars:
         return _err(f"No bar data found for {sym} ({tf})", status_code=404)
     filtered = _filter_bars_by_date(bars, start, end)

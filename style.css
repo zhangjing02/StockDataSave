@@ -3494,3 +3494,12 @@ input:checked + .sl-slider:before { transform: translateX(16px); background-colo
   .ide-layout, .rev-layout { grid-template-columns: 1fr; }
   .ide-meta-grid, .ide-bt-kpis, .rev-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ── Phase 4: Full-Market Universe Search Badges ── */
+.search-item-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.search-item-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.search-mkt-badge {
+  font-size: 9.5px; padding: 1px 6px; border-radius: 5px;
+  border: 1px solid rgba(56,189,248,0.4); background: rgba(56,189,248,0.12); color: #7dd3fc; font-weight: 700;
+}
+.search-px { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; color: #cbd5e1; }
