@@ -1264,6 +1264,159 @@ async def api_v1_volume_profile(
     )
 
 
+_VP_SERIES_CACHE: "OrderedDict[Tuple[str, int, int], Dict[str, Any]]" = OrderedDict()
+_VP_SERIES_LOCK = threading.Lock()
+_VP_SERIES_MAX = 8
+
+
+@app.get("/api/v1/market/volume-profile/series")
+async def api_v1_volume_profile_series(
+    symbol: str = Query(..., min_length=1),
+    bins: int = Query(180, ge=60, le=240),
+    max_days: int = Query(760, ge=60, le=1260),
+):
+    sym = symbol.strip().upper()
+    cache_key = (sym, int(bins), int(max_days))
+    with _VP_SERIES_LOCK:
+        if cache_key in _VP_SERIES_CACHE:
+            _VP_SERIES_CACHE.move_to_end(cache_key)
+            return _ok(_VP_SERIES_CACHE[cache_key], source="cache")
+
+    float_shares = _lookup_float_shares(sym)
+    arr = _load_adjusted_1m_arrays(sym)
+
+    if arr is not None and len(arr["unique_dts"]) > 0:
+        u_dts = arr["unique_dts"]
+        di_end = len(u_dts)
+        di_start = max(0, di_end - max_days)
+        i0 = int(arr["start_idx"][di_start])
+        i1 = int(arr["end_idx"][di_end - 1])
+        tp_all = arr["tp"][i0:i1]
+        min_p = float(tp_all.min())
+        max_p = float(tp_all.max())
+        if max_p <= min_p:
+            max_p = min_p * 1.01 + 0.01
+        pad = (max_p - min_p) * 0.005
+        edges = np.linspace(max(0.0, min_p - pad), max_p + pad, bins + 1)
+        centers = 0.5 * (edges[:-1] + edges[1:])
+        step = float(edges[1] - edges[0])
+
+        day_vols = arr["day_adj_vol"][di_start:di_end]
+        med_vol = float(np.median(day_vols)) if len(day_vols) > 0 else 1.0
+
+        days_out: List[Dict[str, Any]] = []
+        tot_dir_all = 0.0
+        tot_vol_all = 0.0
+        for di in range(di_start, di_end):
+            ds = int(arr["start_idx"][di])
+            de = int(arr["end_idx"][di])
+            idx_bin = np.clip(np.searchsorted(edges, arr["tp"][ds:de], side="right") - 1, 0, bins - 1)
+            vh = np.bincount(idx_bin, weights=arr["vol"][ds:de], minlength=bins)
+            bh = np.bincount(idx_bin, weights=arr["buy_vol"][ds:de], minlength=bins)
+            sh = np.bincount(idx_bin, weights=arr["sell_vol"][ds:de], minlength=bins)
+            nz = np.nonzero(vh > 0)[0]
+            sparse_bins = [
+                [int(bi), round(float(vh[bi]), 1), round(float(bh[bi]), 1), round(float(sh[bi]), 1)]
+                for bi in nz
+            ]
+            tot_vol_all += float(vh.sum())
+            tot_dir_all += float(bh.sum() + sh.sum())
+            days_out.append(
+                {
+                    "dt": str(u_dts[di]),
+                    "c": round(float(arr["day_ref_close"][di]), 4),
+                    "v": round(float(arr["day_adj_vol"][di]), 2),
+                    "b": sparse_bins,
+                }
+            )
+        src_label = "databento_1m_tbbo" if (tot_dir_all / max(tot_vol_all, 1.0)) >= 0.05 else "databento_1m"
+        payload = {
+            "symbol": sym,
+            "source": src_label,
+            "bins": int(bins),
+            "step": round(step, 4),
+            "centers": [round(float(x), 4) for x in centers],
+            "float_shares": float_shares,
+            "median_vol": round(med_vol, 2),
+            "days": days_out,
+        }
+        with _VP_SERIES_LOCK:
+            _VP_SERIES_CACHE[cache_key] = payload
+            _VP_SERIES_CACHE.move_to_end(cache_key)
+            if len(_VP_SERIES_CACHE) > _VP_SERIES_MAX:
+                _VP_SERIES_CACHE.popitem(last=False)
+        return _ok(payload, source="r2")
+
+    # Fallback: A-shares / Crypto daily triangular sparse series
+    bars, bsrc = r2.get_bars(sym, tf="1d", local_data_dir=DATA_DIR)
+    if not bars:
+        return _err(f"No bar data found for {sym}", status_code=404)
+    sliced = [
+        b for b in bars[-max_days:]
+        if float(b.get("high") or 0) > 0 and float(b.get("low") or 0) > 0 and float(b.get("volume") or 0) > 0
+    ]
+    if not sliced:
+        return _err(f"No valid daily bars for {sym}", status_code=404)
+
+    min_p = min(float(b["low"]) for b in sliced)
+    max_p = max(float(b["high"]) for b in sliced)
+    if max_p <= min_p:
+        max_p = min_p * 1.01 + 0.01
+    pad = (max_p - min_p) * 0.005
+    edges = np.linspace(max(0.0, min_p - pad), max_p + pad, bins + 1)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    step = float(edges[1] - edges[0])
+    vols_arr = np.array([float(b["volume"]) for b in sliced], dtype=np.float64)
+    med_vol = float(np.median(vols_arr)) if len(vols_arr) > 0 else 1.0
+
+    days_out = []
+    for b in sliced:
+        bl = float(b["low"])
+        bh = float(b["high"])
+        bo = float(b["open"])
+        bc = float(b["close"])
+        bv = float(b["volume"])
+        mid = (bo + bh + bl + bc) * 0.25
+        mask = (centers >= bl - step * 0.5) & (centers <= bh + step * 0.5)
+        idxs = np.nonzero(mask)[0]
+        if len(idxs) == 0:
+            bi = int(np.clip(np.searchsorted(edges, mid) - 1, 0, bins - 1))
+            sparse_bins = [[bi, round(bv, 1), 0.0, 0.0]]
+        elif len(idxs) == 1:
+            sparse_bins = [[int(idxs[0]), round(bv, 1), 0.0, 0.0]]
+        else:
+            c_sub = centers[idxs]
+            half_span = max((bh - bl) * 0.5, step)
+            w = np.maximum(0.08, 1.0 - np.abs(c_sub - mid) / (half_span + step * 0.5))
+            ws = w / w.sum()
+            sparse_bins = [[int(idxs[j]), round(float(bv * ws[j]), 1), 0.0, 0.0] for j in range(len(idxs))]
+        days_out.append(
+            {
+                "dt": str(b["date"])[:10],
+                "c": round(bc, 4),
+                "v": round(bv, 2),
+                "b": sparse_bins,
+            }
+        )
+
+    payload = {
+        "symbol": sym,
+        "source": "daily_triangular",
+        "bins": int(bins),
+        "step": round(step, 4),
+        "centers": [round(float(x), 4) for x in centers],
+        "float_shares": float_shares,
+        "median_vol": round(med_vol, 2),
+        "days": days_out,
+    }
+    with _VP_SERIES_LOCK:
+        _VP_SERIES_CACHE[cache_key] = payload
+        _VP_SERIES_CACHE.move_to_end(cache_key)
+        if len(_VP_SERIES_CACHE) > _VP_SERIES_MAX:
+            _VP_SERIES_CACHE.popitem(last=False)
+    return _ok(payload, source=bsrc)
+
+
 @app.get("/api/v1/data/quality")
 async def api_v1_data_quality():
     doc, src = r2.get_json("reports/data_quality.json", os.path.join(DATA_DIR, "data_quality.json"))

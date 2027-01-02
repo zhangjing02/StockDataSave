@@ -118,8 +118,12 @@ let bollSeriesGroup = {}; // Store BOLL (Upper, Middle, Lower)
 let subCharts = {};     // Store MACD/RSI/KDJ/CCI chart instances
 let marketInfo = {};    // NEW: global market metadata (floatShares, etc.)
 let chipHistory = [];   // Fallback CYQ history if API unavailable
-let activeChipProfile = null; // Authoritative /api/v1/market/volume-profile result
+let activeChipProfile = null; // Current rendered profile frame
+let activeChipSeries = null;  // Loaded sparse daily series + prefix/CYQ typed arrays
 let lastChipIndex = -1; // Track which index is currently shown
+let lastHoverDate = ''; // Current crosshair date (YYYY-MM-DD)
+let lastHoverClose = 0; // Current crosshair close price
+let lastChipRenderKey = '';
 let chipReqSeq = 0;     // Guard against stale async profile responses
 let chipRangeTimer = null;
 let lastChipRangeKey = '';
@@ -797,8 +801,12 @@ async function loadChartData(symbol, tf) {
     await loadSignals(symbol, fetchTf);
     if (mySeq !== chartLoadSeq) return;
     activeChipProfile = null;
+    activeChipSeries = null;
     lastChipRangeKey = '';
-    await loadChips(symbol, true); // Load split-adjusted Volume Profile / CYQ
+    lastChipRenderKey = '';
+    lastHoverDate = '';
+    lastHoverClose = 0;
+    await loadChips(symbol, true); // Load split-adjusted dynamic Volume Profile / CYQ series
 
   } catch (e) {
     if (mySeq !== chartLoadSeq) return;
@@ -1419,15 +1427,242 @@ function getVisibleDateRange() {
   };
 }
 
+function buildChipSeriesIndex(raw) {
+  const days = Array.isArray(raw?.days) ? raw.days : [];
+  const centersArr = Array.isArray(raw?.centers) ? raw.centers : [];
+  const B = centersArr.length;
+  const N = days.length;
+  if (B === 0 || N === 0) return null;
+
+  const dates = new Array(N);
+  const closes = new Float64Array(N);
+  const centers = new Float64Array(centersArr);
+  const prefVol = new Float64Array((N + 1) * B);
+  const prefBuy = new Float64Array((N + 1) * B);
+  const prefSell = new Float64Array((N + 1) * B);
+  const cyqVol = new Float32Array(N * B);
+  const cyqCur = new Float64Array(B);
+
+  const floatShares = Number(raw.float_shares || 0);
+  const medVol = Math.max(1, Number(raw.median_vol || 1));
+
+  for (let i = 0; i < N; i++) {
+    const d = days[i];
+    dates[i] = String(d.dt || '').slice(0, 10);
+    closes[i] = Number(d.c || 0);
+    const dv = Number(d.v || 0);
+    const prevOff = i * B;
+    const curOff = (i + 1) * B;
+
+    // Copy prefix rows
+    prefVol.set(prefVol.subarray(prevOff, prevOff + B), curOff);
+    prefBuy.set(prefBuy.subarray(prevOff, prevOff + B), curOff);
+    prefSell.set(prefSell.subarray(prevOff, prevOff + B), curOff);
+
+    // Turnover decay for CYQ
+    const to = (floatShares > 0)
+      ? Math.min(0.30, Math.max(0.001, dv / floatShares))
+      : Math.min(0.15, Math.max(0.005, 0.02 * (dv / medVol)));
+    const decay = 1.0 - to;
+    for (let b = 0; b < B; b++) cyqCur[b] *= decay;
+
+    // Accumulate sparse non-zero 1m bins
+    const sparse = Array.isArray(d.b) ? d.b : [];
+    for (let j = 0; j < sparse.length; j++) {
+      const tup = sparse[j];
+      const bi = tup[0];
+      if (bi < 0 || bi >= B) continue;
+      const v = Number(tup[1] || 0);
+      const bv = Number(tup[2] || 0);
+      const sv = Number(tup[3] || 0);
+      prefVol[curOff + bi] += v;
+      prefBuy[curOff + bi] += bv;
+      prefSell[curOff + bi] += sv;
+      cyqCur[bi] += v;
+    }
+    cyqVol.set(cyqCur, i * B);
+  }
+
+  return {
+    symbol: raw.symbol,
+    source: raw.source || 'databento_1m',
+    step: Number(raw.step || 0),
+    bins: B,
+    N,
+    dates,
+    closes,
+    centers,
+    prefVol,
+    prefBuy,
+    prefSell,
+    cyqVol,
+  };
+}
+
+function findDateIdxLE(dates, target) {
+  if (!dates.length) return -1;
+  if (!target) return dates.length - 1;
+  let lo = 0, hi = dates.length - 1, ans = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (dates[mid] <= target) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
+
+function findDateIdxGE(dates, target) {
+  if (!dates.length) return 0;
+  if (!target) return 0;
+  let lo = 0, hi = dates.length - 1, ans = dates.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (dates[mid] >= target) {
+      ans = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return ans;
+}
+
+function buildProfileAt(series, mode, startDt, endDt, refCloseOverride) {
+  if (!series || series.N === 0) return null;
+  const B = series.bins;
+  const endIdx = findDateIdxLE(series.dates, endDt);
+  if (endIdx < 0) return null;
+  const startIdxRaw = startDt ? findDateIdxGE(series.dates, startDt) : Math.max(0, endIdx - 90);
+  const startIdx = Math.min(endIdx, Math.max(0, startIdxRaw));
+
+  const vol = new Float64Array(B);
+  const buy = new Float64Array(B);
+  const sell = new Float64Array(B);
+  let totVol = 0;
+  let totDir = 0;
+
+  if (mode === 'cyq') {
+    const off = endIdx * B;
+    for (let b = 0; b < B; b++) {
+      const v = series.cyqVol[off + b];
+      vol[b] = v;
+      totVol += v;
+    }
+  } else {
+    const sOff = startIdx * B;
+    const eOff = (endIdx + 1) * B;
+    for (let b = 0; b < B; b++) {
+      const v = Math.max(0, series.prefVol[eOff + b] - series.prefVol[sOff + b]);
+      const bv = Math.max(0, series.prefBuy[eOff + b] - series.prefBuy[sOff + b]);
+      const sv = Math.max(0, series.prefSell[eOff + b] - series.prefSell[sOff + b]);
+      vol[b] = v;
+      buy[b] = bv;
+      sell[b] = sv;
+      totVol += v;
+      totDir += bv + sv;
+    }
+  }
+
+  if (totVol <= 0) return null;
+
+  // POC & 70% Value Area
+  let pocIdx = 0;
+  let maxV = 0;
+  for (let b = 0; b < B; b++) {
+    if (vol[b] > maxV) {
+      maxV = vol[b];
+      pocIdx = b;
+    }
+  }
+  const targetVa = totVol * 0.70;
+  let acc = vol[pocIdx];
+  let lo = pocIdx, hi = pocIdx;
+  while (acc < targetVa && (lo > 0 || hi < B - 1)) {
+    const lv = lo > 0 ? vol[lo - 1] : -1;
+    const hv = hi < B - 1 ? vol[hi + 1] : -1;
+    if (hv >= lv && hi < B - 1) {
+      hi += 1;
+      acc += hv;
+    } else if (lo > 0) {
+      lo -= 1;
+      acc += lv;
+    } else {
+      break;
+    }
+  }
+
+  const refClose = (refCloseOverride && refCloseOverride > 0) ? refCloseOverride : series.closes[endIdx];
+  let profitVol = 0;
+  const levels = [];
+  for (let b = 0; b < B; b++) {
+    if (vol[b] <= 0) continue;
+    const px = series.centers[b];
+    if (px <= refClose) profitVol += vol[b];
+    levels.push({
+      price: px,
+      volume: vol[b],
+      buy_vol: buy[b],
+      sell_vol: sell[b],
+    });
+  }
+
+  const hasDelta = (mode === 'vp') && ((totDir / totVol) >= 0.10);
+  const srcOut = mode === 'cyq'
+    ? (series.source.startsWith('databento') ? 'databento_1m' : series.source)
+    : (hasDelta ? 'databento_1m_tbbo' : (series.source.startsWith('databento') ? 'databento_1m' : series.source));
+
+  return {
+    mode,
+    source: srcOut,
+    has_delta: hasDelta,
+    activeDate: series.dates[endIdx],
+    start: series.dates[startIdx],
+    end: series.dates[endIdx],
+    poc: series.centers[pocIdx],
+    vah: series.centers[hi],
+    val: series.centers[lo],
+    ref_close: refClose,
+    profit_ratio_pct: (profitVol / totVol) * 100,
+    levels,
+  };
+}
+
+function renderChipFrameForDate(hoverDt, hoverClose, force = false) {
+  if (!state.indicators.chips || !activeChipSeries) return;
+  const mode = state.chipsMode || 'vp';
+  const vr = getVisibleDateRange();
+  const endDt = hoverDt || vr.end || activeChipSeries.dates[activeChipSeries.N - 1];
+  const startDt = mode === 'vp' ? vr.start : '';
+  const rKey = `${activeChipSeries.symbol}|${mode}|${startDt}|${endDt}`;
+  if (!force && rKey === lastChipRenderKey && activeChipProfile) {
+    renderChips(activeChipProfile);
+    return;
+  }
+  const prof = buildProfileAt(activeChipSeries, mode, startDt, endDt, hoverClose);
+  if (prof) {
+    activeChipProfile = prof;
+    lastChipRenderKey = rKey;
+    renderChips(prof);
+  }
+}
+
 function setChipsMode(mode) {
   const m = mode === 'cyq' ? 'cyq' : 'vp';
   state.chipsMode = m;
   document.querySelectorAll('#chipsModeBar .chips-mode-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.mode === m);
   });
-  lastChipRangeKey = '';
+  lastChipRenderKey = '';
   if (state.indicators.chips) {
-    loadChips(state.symbol, true);
+    if (activeChipSeries) {
+      renderChipFrameForDate(lastHoverDate, lastHoverClose, true);
+    } else {
+      loadChips(state.symbol, true);
+    }
   }
 }
 window.setChipsMode = setChipsMode;
@@ -1460,42 +1695,78 @@ async function loadChips(symbol, forceFetch = false) {
     return;
   }
 
-  // Hook visible-range listener once: redraw instantly on pan/zoom, refetch after 260ms debounce
+  // Attach 60-FPS crosshair scrubbing listener once
+  if (chart && !chart._hasChipCrosshairListener && chart.subscribeCrosshairMove) {
+    chart.subscribeCrosshairMove(param => {
+      if (!state.indicators.chips || !activeChipSeries) return;
+      const bars = currentPriceData || [];
+      if (!bars.length) return;
+      let dtStr = '';
+      let closePx = 0;
+      if (param && param.point && (param.time !== undefined || param.logical !== undefined)) {
+        if (typeof param.time === 'number') {
+          dtStr = formatUnixDateUTC(param.time);
+        } else if (typeof param.time === 'string') {
+          dtStr = param.time.slice(0, 10);
+        } else if (param.time && typeof param.time === 'object' && param.time.year) {
+          const y = param.time.year;
+          const m = String(param.time.month).padStart(2, '0');
+          const d = String(param.time.day).padStart(2, '0');
+          dtStr = `${y}-${m}-${d}`;
+        }
+        if (param.logical !== undefined && Number.isFinite(param.logical)) {
+          const idx = Math.max(0, Math.min(bars.length - 1, Math.round(param.logical)));
+          if (!dtStr) dtStr = formatUnixDateUTC(bars[idx].time);
+          closePx = Number(bars[idx].close || 0);
+        }
+      }
+      if (dtStr) {
+        lastHoverDate = dtStr;
+        lastHoverClose = closePx;
+        renderChipFrameForDate(dtStr, closePx, false);
+      } else {
+        const vr = getVisibleDateRange();
+        lastHoverDate = '';
+        lastHoverClose = 0;
+        renderChipFrameForDate(vr.end, 0, false);
+      }
+    });
+    chart._hasChipCrosshairListener = true;
+  }
+
+  // Attach pan/zoom listener once: instant 60-FPS redraw from local prefix arrays (zero network calls)
   if (chart && !chart._hasChipRangeListener && chart.timeScale) {
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
       if (!state.indicators.chips) return;
-      if (activeChipProfile) renderChips(activeChipProfile);
-      if (chipRangeTimer) clearTimeout(chipRangeTimer);
-      chipRangeTimer = setTimeout(() => {
-        if (!state.indicators.chips) return;
-        loadChips(state.symbol, false);
-      }, 260);
+      if (activeChipSeries) {
+        renderChipFrameForDate(lastHoverDate, lastHoverClose, true);
+      } else if (activeChipProfile) {
+        renderChips(activeChipProfile);
+      }
     });
     chart._hasChipRangeListener = true;
   }
 
-  const mode = state.chipsMode || 'vp';
-  const vr = getVisibleDateRange();
-  const rangeKey = `${symbol}|${mode}|${vr.start}|${vr.end}|${state.tf}`;
-  if (!forceFetch && activeChipProfile && lastChipRangeKey === rangeKey) {
-    renderChips(activeChipProfile);
+  if (!forceFetch && activeChipSeries && activeChipSeries.symbol === symbol.toUpperCase()) {
+    renderChipFrameForDate(lastHoverDate, lastHoverClose, true);
     return;
   }
 
   const mySeq = ++chipReqSeq;
   let loaded = false;
 
-  // Stage 1: Authoritative R2 split-adjusted Volume Profile / 1m CYQ API
+  // Stage 1: Fetch compact sparse daily 1m+TBBO series ONCE per symbol
   if (window.QuantApi && typeof window.QuantApi.getJson === 'function') {
-    const qs = new URLSearchParams({ symbol, mode, bins: '72' });
-    if (mode === 'vp' && vr.start) qs.set('start', vr.start);
-    if (vr.end) qs.set('end', vr.end);
-    const prof = await window.QuantApi.getJson(`/api/v1/market/volume-profile?${qs.toString()}`, { timeoutMs: 12000 });
+    const raw = await window.QuantApi.getJson(
+      `/api/v1/market/volume-profile/series?symbol=${encodeURIComponent(symbol)}&bins=180`,
+      { timeoutMs: 15000 }
+    );
     if (mySeq !== chipReqSeq) return;
-    if (prof && Array.isArray(prof.levels) && prof.levels.length > 0) {
-      activeChipProfile = prof;
-      lastChipRangeKey = rangeKey;
-      renderChips(activeChipProfile);
+    const built = buildChipSeriesIndex(raw);
+    if (built) {
+      activeChipSeries = built;
+      lastChipRenderKey = '';
+      renderChipFrameForDate(lastHoverDate, lastHoverClose, true);
       loaded = true;
     }
   }
@@ -1509,14 +1780,15 @@ async function loadChips(symbol, forceFetch = false) {
       chipHistory = calculateCYQ(data, floatShares);
       lastChipIndex = chipHistory.length - 1;
       const fallbackFrame = chipHistory[lastChipIndex];
+      activeChipSeries = null;
       activeChipProfile = {
         mode: 'cyq',
         source: 'local_triangular',
         has_delta: false,
-        ref_close: data[data.length - 1].close,
+        activeDate: formatUnixDateUTC(data[lastChipIndex].time),
+        ref_close: data[lastChipIndex].close,
         levels: (fallbackFrame && fallbackFrame.levels) || [],
       };
-      lastChipRangeKey = rangeKey;
       renderChips(activeChipProfile);
       loaded = true;
     }
@@ -1823,9 +2095,10 @@ function renderChips(data) {
     local_triangular: '本地三角估算',
   };
   const modeTag = data?.mode === 'cyq' ? 'CYQ' : 'VP';
+  const dtTag = data?.activeDate ? ` · ${data.activeDate}` : '';
   const srcTag = srcMap[data?.source] || '估算';
   const profTxt = data?.profit_ratio_pct != null ? ` · 获利盘 ${Number(data.profit_ratio_pct).toFixed(1)}%` : '';
-  const badge = `${modeTag} · ${srcTag}${profTxt}`;
+  const badge = `${modeTag}${dtTag} · ${srcTag}${profTxt}`;
 
   ctx.save();
   ctx.font = '600 10px Inter, sans-serif';
