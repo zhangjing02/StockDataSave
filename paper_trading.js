@@ -248,19 +248,29 @@
     st.optUnderlying = target;
     st.optChainLoading = true;
     renderPage();
-    const res = await root.QuantApi.requestDetailed('GET', `/api/v1/options/chain?symbol=${encodeURIComponent(target)}&limit=400`, undefined, { timeoutMs: 25000 });
+    const res = await root.QuantApi.requestDetailed('GET', `/api/v1/options/chain?symbol=${encodeURIComponent(target)}&limit=1500`, undefined, { timeoutMs: 25000 });
     st.optChainLoading = false;
     if (res.ok && res.data && Array.isArray(res.data.contracts)) {
       st.optChain = res.data.contracts;
       st.optExps = res.data.expirations || [];
       st.optChainLoadedFor = target;
       if (!st.comboExp && st.optExps.length) st.comboExp = st.optExps[0];
-      if (!keepContract || !findChainContract(keepContract)) {
+      const keepUp = keepContract ? String(keepContract).toUpperCase() : '';
+      if (keepUp) {
+        st.optContract = keepUp;
+        st.optExpFilter = 'ALL';
+        st.optTypeFilter = 'ALL';
+        if (!findChainContract(keepUp) && isLoggedIn()) {
+          const qr0 = await root.QuantApi.requestDetailed('GET', `/api/v1/paper/quote?symbol=${encodeURIComponent(keepUp)}&asset_class=option`);
+          if (qr0.ok && qr0.data) {
+            st.optQuote = qr0.data;
+            st.optChain.unshift(qr0.data);
+          }
+        }
+      } else if (!findChainContract(st.optContract)) {
         const filtered = getFilteredChain();
         const picked = filtered.find((c) => Number(c.bid) > 0 && Number(c.ask) > 0) || filtered[0];
         st.optContract = picked ? picked.contract_symbol : '';
-      } else {
-        st.optContract = String(keepContract).toUpperCase();
       }
       autoPickComboLegs();
       if (st.optContract) {
@@ -363,8 +373,10 @@
     st.cfgDraft = null;
     st.quote = null;
     st.limitPrice = '';
+    st.side = 'buy';
     setMsg('', 'info');
     if (mkt === 'compare') {
+      renderPage();
       fetchOverview();
       return;
     }
@@ -373,8 +385,8 @@
     st.qty = meta.defQty;
     st.cashAmount = meta.defCash;
     if (mkt !== 'us') st.ticketMode = 'equity';
+    renderPage();
     if (isLoggedIn()) refreshAccount(true);
-    else renderPage();
   }
 
   function setTicketMode(mode) {
@@ -1000,7 +1012,7 @@
                   <tr>
                     <td class="mono"><strong>${esc(p.symbol)}</strong>${subTag}</td>
                     <td><span class="pt-pill ${p.side}">${p.side === 'long' ? '多头' : '空头'}</span></td>
-                    <td class="mono">${Math.abs(Number(p.qty)).toLocaleString('en-US')}${isOpt ? ' 张' : ''}</td>
+                    <td class="mono">${Math.abs(Number(p.qty)).toLocaleString('en-US', { maximumFractionDigits: 6 })}${isOpt ? ' 张' : ''}</td>
                     <td class="mono">${fmtMoney(p.avg_cost, isOpt ? 2 : 4, cs)}</td>
                     <td class="mono">${fmtMoney(p.mark_price, isOpt ? 2 : 4, cs)}</td>
                     <td class="mono">${fmtMoney(p.market_value, 2, cs)}</td>
@@ -1244,10 +1256,15 @@ print(requests.post(f"{API_BASE}/api/v1/paper/orders", json=order, headers=HEADE
             </div>
             <label>选择合约
               <select onchange="window.PaperTradingModule.onOptContractChange(this.value)">
-                ${filtered.slice(0, 120).map((c) => {
-                  const lbl = `${String(c.option_type || '').toUpperCase()} $${Number(c.strike).toFixed(1)} · ${c.expiration} · $${Number(c.bid || 0).toFixed(2)}/$${Number(c.ask || 0).toFixed(2)} Δ${Number(c.delta || 0).toFixed(2)}`;
-                  return `<option value="${esc(c.contract_symbol)}" ${c.contract_symbol === st.optContract ? 'selected' : ''}>${esc(lbl)}</option>`;
-                }).join('') || '<option value="">请先加载期权链</option>'}
+                ${(() => {
+                  const list = filtered.slice(0, 180);
+                  const selObj = st.optContract ? findChainContract(st.optContract) : null;
+                  if (selObj && !list.some((x) => x.contract_symbol === selObj.contract_symbol)) list.unshift(selObj);
+                  return list.map((c) => {
+                    const lbl = `${String(c.option_type || '').toUpperCase()} $${Number(c.strike).toFixed(1)} · ${c.expiration} · $${Number(c.bid || 0).toFixed(2)}/$${Number(c.ask || 0).toFixed(2)} Δ${Number(c.delta || 0).toFixed(2)}`;
+                    return `<option value="${esc(c.contract_symbol)}" ${c.contract_symbol === st.optContract ? 'selected' : ''}>${esc(lbl)}</option>`;
+                  }).join('') || '<option value="">请先加载期权链</option>';
+                })()}
               </select>
             </label>
           </div>
@@ -1323,7 +1340,7 @@ print(requests.post(f"{API_BASE}/api/v1/paper/orders", json=order, headers=HEADE
     const quoteText = st.quote
       ? `${fmtMoney(st.quote.mark_price, 2, cs)} · ${st.quote.bar_date} (${st.quote.source})`
       : '点击查价获取最新收盘价';
-    const qtyStep = m === 'cn' ? '100' : (m === 'crypto' ? '0.001' : '1');
+    const qtyStep = m === 'cn' ? '100' : (m === 'crypto' ? 'any' : '1');
     const qtyMin = m === 'cn' ? '100' : (m === 'crypto' ? '0.0001' : '1');
     const ruleHint = m === 'cn'
       ? 'A股规则：100股/手 · T+1 · 卖出印花税0.05% (ETF免)'
