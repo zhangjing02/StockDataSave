@@ -219,6 +219,14 @@ def audit_lake(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, A
         "symbols": int((ins_doc or {}).get("symbols_count") or 0) if isinstance(ins_doc, dict) else 0,
         "total_rows": int((ins_doc or {}).get("total_rows") or 0) if isinstance(ins_doc, dict) else 0,
     }
+    of_doc, _ = client.get_json("orderflow/latest_orderflow.json")
+    of_info = {
+        "symbols": int((of_doc or {}).get("symbols_count") or 0) if isinstance(of_doc, dict) else 0,
+        "total_daily_rows": int((of_doc or {}).get("total_daily_rows") or 0) if isinstance(of_doc, dict) else 0,
+        "bars_range": str((of_doc or {}).get("bars_range") or "") if isinstance(of_doc, dict) else "",
+        "tbbo_range": str((of_doc or {}).get("tbbo_range") or "") if isinstance(of_doc, dict) else "",
+        "latest_date": str((of_doc or {}).get("latest_date") or "") if isinstance(of_doc, dict) else "",
+    }
 
     # Weighted health score (0..100)
     bar_score = (bars_ok / max(len(target_syms), 1)) * 55.0
@@ -272,6 +280,7 @@ def audit_lake(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, A
         },
         "short_volume": short_info,
         "insiders": ins_info,
+        "orderflow": of_info,
         "issue_count": len(issues),
         "issues": issues[:80],
     }

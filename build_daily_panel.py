@@ -89,6 +89,16 @@ PANEL_SCHEMA = pa.schema(
         ("insider_net_usd_30d", pa.float64()),
         ("insider_buy_cnt_90d", pa.int32()),
         ("insider_sell_cnt_90d", pa.int32()),
+        # Databento EQUS.MINI high-precision 1m, BBO & TBBO orderflow (exact dt == date)
+        ("close_vs_vwap_pct", pa.float64()),
+        ("rv_1m_ann", pa.float64()),
+        ("low_recovery_vol_share", pa.float64()),
+        ("avg_spread_bps", pa.float64()),
+        ("bbo_obi_mean", pa.float64()),
+        ("bbo_obi_close30m", pa.float64()),
+        ("of_imbalance_pct", pa.float64()),
+        ("of_whale_net_usd", pa.float64()),
+        ("of_low_absorption_pct", pa.float64()),
     ]
 )
 
@@ -138,6 +148,7 @@ def build_symbol_rows(
     pit_filings: List[Dict[str, Any]],
     short_by_dt: Optional[Dict[str, Dict[str, Any]]] = None,
     insider_txs: Optional[List[Dict[str, Any]]] = None,
+    orderflow_by_dt: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     n = len(bars)
     if n < 2:
@@ -167,6 +178,7 @@ def build_symbol_rows(
     filing_ptr = -1
 
     short_map = short_by_dt or {}
+    of_map = orderflow_by_dt or {}
     sorted_ins = sorted(insider_txs or [], key=lambda x: str(x.get("filing_date") or ""))
     ins_hi = 0
     ins_lo30 = 0
@@ -265,6 +277,7 @@ def build_symbol_rows(
 
         # FINRA short ratio (exact date)
         sh_item = short_map.get(dt)
+        of_item = of_map.get(dt)
 
         # Causal rolling Form 4 insider window (strictly filing_date <= dt)
         dt_ord = date.fromisoformat(dt).toordinal() if len(dt) == 10 else -1
@@ -345,6 +358,15 @@ def build_symbol_rows(
                 "insider_net_usd_30d": round(ins_net30, 2) if sorted_ins else None,
                 "insider_buy_cnt_90d": int(ins_buy90) if sorted_ins else 0,
                 "insider_sell_cnt_90d": int(ins_sell90) if sorted_ins else 0,
+                "close_vs_vwap_pct": of_item.get("close_vs_vwap_pct") if of_item else None,
+                "rv_1m_ann": of_item.get("rv_1m_ann") if of_item else None,
+                "low_recovery_vol_share": of_item.get("low_recovery_vol_share") if of_item else None,
+                "avg_spread_bps": of_item.get("avg_spread_bps") if of_item else None,
+                "bbo_obi_mean": of_item.get("bbo_obi_mean") if of_item else None,
+                "bbo_obi_close30m": of_item.get("bbo_obi_close30m") if of_item else None,
+                "of_imbalance_pct": of_item.get("of_imbalance_pct") if of_item else None,
+                "of_whale_net_usd": of_item.get("of_whale_net_usd") if of_item else None,
+                "of_low_absorption_pct": of_item.get("of_low_absorption_pct") if of_item else None,
             }
         )
     return rows
@@ -390,6 +412,12 @@ def build_panel(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, 
     for ir in ins_rows:
         ins_by_sym[str(ir.get("symbol") or "").upper()].append(ir)
 
+    # Load Databento EQUS.MINI daily orderflow aggregates
+    of_rows, _ = client.get_parquet_rows("orderflow/daily_orderflow.parquet", use_cache=False)
+    of_by_sym_dt: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+    for orow in of_rows:
+        of_by_sym_dt[str(orow.get("symbol") or "").upper()][str(orow.get("date") or "")[:10]] = orow
+
     # SPY 20d return lookup
     spy_bars, _ = client.get_bars("SPY", tf="1d", local_data_dir=data_dir)
     spy_ret20: Dict[str, float] = {}
@@ -409,6 +437,7 @@ def build_panel(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, 
         sym_rows = build_symbol_rows(
             sym, bars, spy_ret20, fred_by_col, breadth_list, opt_by_dt, pit_by_sym.get(sym, []),
             short_by_dt=short_by_sym_dt.get(sym), insider_txs=ins_by_sym.get(sym),
+            orderflow_by_dt=of_by_sym_dt.get(sym),
         )
         all_panel.extend(sym_rows)
 
@@ -419,7 +448,7 @@ def build_panel(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, 
 
     # Column non-null coverage stats
     non_null_pct: Dict[str, float] = {}
-    for col in ("alpha_vs_spy_20d", "vix", "t10y2y", "breadth_pct_ma50", "opt_iv_atm_30d", "pit_eps_diluted", "pit_rev_yoy_pct", "short_ratio_pct", "insider_net_usd_30d", "fwd_ret_4d"):
+    for col in ("alpha_vs_spy_20d", "vix", "t10y2y", "breadth_pct_ma50", "opt_iv_atm_30d", "pit_eps_diluted", "pit_rev_yoy_pct", "short_ratio_pct", "insider_net_usd_30d", "rv_1m_ann", "bbo_obi_mean", "of_imbalance_pct", "fwd_ret_4d"):
         cnt = sum(1 for r in all_panel if r.get(col) is not None)
         non_null_pct[col] = round(cnt / n_rows * 100.0, 2) if n_rows > 0 else 0.0
 

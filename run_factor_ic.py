@@ -38,6 +38,15 @@ FACTORS: List[Tuple[str, str, str]] = [
     ("short_exempt_ratio_pct", "豁免卖空比%", "short"),
     ("pit_rev_yoy_pct", "PIT 营收同比%", "fundamental"),
     ("pit_net_margin_pct", "PIT 净利率%", "fundamental"),
+    ("close_vs_vwap_pct", "收盘偏离日内VWAP%", "microstructure"),
+    ("rv_1m_ann", "1分钟已实现波动率%", "microstructure"),
+    ("low_recovery_vol_share", "低点后成交量占比", "microstructure"),
+    ("avg_spread_bps", "盘口平均价差(bps)", "microstructure"),
+    ("bbo_obi_mean", "日内盘口不平衡 OBI", "orderflow"),
+    ("bbo_obi_close30m", "尾盘30分盘口 OBI", "orderflow"),
+    ("of_imbalance_pct", "主动买卖订单流失衡%", "orderflow"),
+    ("of_whale_net_usd", "鲸鱼大单净流入($50k+)", "orderflow"),
+    ("of_low_absorption_pct", "低位区主动买盘占比%", "orderflow"),
 ]
 
 
@@ -180,6 +189,10 @@ def run_factor_ic(base_dir: str = SCRIPT_DIR, start_date: str = "2024-01-01", dr
         _eval_bucket(win_rows, "下影线 + 营收正增长 (PIT YoY>0%)", lambda r: is_ls(r) and r.get("pit_rev_yoy_pct") is not None and float(r["pit_rev_yoy_pct"]) > 0.0, base_4d),
         _eval_bucket(win_rows, "卖空比极端异动 (Z20≥1.5)", lambda r: r.get("short_ratio_z20") is not None and float(r["short_ratio_z20"]) >= 1.5, base_4d),
         _eval_bucket(win_rows, "高管近期增持 (90日 Form4 P≥1)", lambda r: int(r.get("insider_buy_cnt_90d") or 0) >= 1, base_4d),
+        _eval_bucket(win_rows, "下影线 + 盘口净买盘 (OBI>0)", lambda r: is_ls(r) and r.get("bbo_obi_mean") is not None and float(r["bbo_obi_mean"]) > 0.0, base_4d),
+        _eval_bucket(win_rows, "下影线 + 低点后放量回升 (占比≥45%)", lambda r: is_ls(r) and r.get("low_recovery_vol_share") is not None and float(r["low_recovery_vol_share"]) >= 0.45, base_4d),
+        _eval_bucket(win_rows, "下影线 + 主动订单流净流入 (OF>0%)", lambda r: is_ls(r) and r.get("of_imbalance_pct") is not None and float(r["of_imbalance_pct"]) > 0.0, base_4d),
+        _eval_bucket(win_rows, "下影线 + 鲸鱼大单净流入 (Whale>0)", lambda r: is_ls(r) and r.get("of_whale_net_usd") is not None and float(r["of_whale_net_usd"]) > 0.0, base_4d),
     ]
 
     report = {

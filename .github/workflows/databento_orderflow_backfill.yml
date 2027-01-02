@@ -1,0 +1,107 @@
+name: Databento EQUS.MINI Orderflow Backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: 'ALL for 65 US stocks+ETFs, or comma-separated tickers'
+        required: false
+        default: 'ALL'
+        type: string
+      phases:
+        description: 'Comma-separated phases: ohlcv-1m,bbo-1m,tbbo'
+        required: false
+        default: 'ohlcv-1m,bbo-1m,tbbo'
+        type: string
+      start_bars:
+        description: 'Start date for ohlcv-1m and bbo-1m (YYYY-MM-DD)'
+        required: false
+        default: '2024-01-02'
+        type: string
+      start_tbbo:
+        description: 'Start date for tbbo (YYYY-MM-DD)'
+        required: false
+        default: '2026-01-02'
+        type: string
+      end:
+        description: 'Exclusive end date (YYYY-MM-DD)'
+        required: false
+        default: '2027-01-01'
+        type: string
+      estimate_only:
+        description: 'True = $0 estimate only; False = download within max_cost_usd'
+        required: false
+        default: true
+        type: boolean
+      max_cost_usd:
+        description: 'Hard cost fuse in USD'
+        required: false
+        default: '95'
+        type: string
+      no_checkpoint:
+        description: 'True = skip reading/writing backfill_checkpoint.json (for smoke tests)'
+        required: false
+        default: false
+        type: boolean
+      rebuild_downstream:
+        description: 'Rebuild daily_panel, factor_ic, and data_quality after execute'
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: databento-orderflow-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill-orderflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+
+      - name: Install dependencies (incl. databento)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt databento
+
+      - name: Run Databento Orderflow Backfill
+        env:
+          DATABENTO_API_KEY: ${{ secrets.DATABENTO_API_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PREFIX: ${{ secrets.R2_PREFIX }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          SYMS_IN: ${{ inputs.symbols }}
+          PHASES_IN: ${{ inputs.phases }}
+          START_BARS: ${{ inputs.start_bars }}
+          START_TBBO: ${{ inputs.start_tbbo }}
+          END_IN: ${{ inputs.end }}
+          EST_ONLY: ${{ inputs.estimate_only }}
+          MAX_COST: ${{ inputs.max_cost_usd }}
+          NO_CKPT: ${{ inputs.no_checkpoint }}
+          REBUILD: ${{ inputs.rebuild_downstream }}
+        run: |
+          ARGS="--symbols $SYMS_IN --phases $PHASES_IN --start-bars $START_BARS --start-tbbo $START_TBBO --end $END_IN --max-cost-usd $MAX_COST"
+          if [ "${NO_CKPT}" = "true" ]; then
+            ARGS="$ARGS --no-checkpoint"
+          fi
+          if [ "${EST_ONLY}" = "false" ]; then
+            python databento_orderflow_backfill.py $ARGS --execute
+            if [ "${REBUILD}" = "true" ]; then
+              python build_daily_panel.py
+              python run_factor_ic.py
+              python data_quality_audit.py
+            fi
+          else
+            python databento_orderflow_backfill.py $ARGS
+          fi

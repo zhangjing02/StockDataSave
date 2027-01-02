@@ -20,6 +20,7 @@
     factorIc: null,
     shortData: null,
     insiderData: null,
+    orderflowData: null,
     chainExp: 'ALL',
     chainType: 'all',
     chainMoneyness: 'all',
@@ -350,13 +351,14 @@
     if (!sym) return;
     const seq = typeof reqSeq === 'number' ? reqSeq : ++runtime.detailReqSeq;
     runtime.lastLoadedSym = sym;
-    const [sumRes, chainRes, pitRes, panelRes, shortRes, insRes] = await Promise.all([
+    const [sumRes, chainRes, pitRes, panelRes, shortRes, insRes, ofRes] = await Promise.all([
       apiGet(`/api/v1/options/summary?symbol=${encodeURIComponent(sym)}`),
       apiGet(`/api/v1/options/chain?symbol=${encodeURIComponent(sym)}&limit=1500`),
       apiGet(`/api/v1/fundamentals/pit?symbol=${encodeURIComponent(sym)}`),
       apiGet(`/api/v1/features/panel?symbol=${encodeURIComponent(sym)}&start=2025-01-01&limit=10`),
       apiGet(`/api/v1/market/short-volume?symbol=${encodeURIComponent(sym)}&limit=30`),
       apiGet(`/api/v1/fundamentals/insiders?symbol=${encodeURIComponent(sym)}&limit=20`),
+      apiGet(`/api/v1/market/orderflow?symbol=${encodeURIComponent(sym)}&limit=30`),
     ]);
     if (seq !== runtime.detailReqSeq) return;
     runtime.optSummary = sumRes ? sumRes.latest : ((runtime.optOverview && runtime.optOverview.symbols) ? runtime.optOverview.symbols[sym] : null);
@@ -364,6 +366,7 @@
     runtime.pitData = pitRes || null;
     runtime.shortData = shortRes || null;
     runtime.insiderData = insRes || null;
+    runtime.orderflowData = ofRes || null;
     if (panelRes && panelRes.meta) runtime.panelMeta = panelRes.meta;
     const spot = runtime.optSummary ? runtime.optSummary.spot : 0;
     const cList = (runtime.optChain && Array.isArray(runtime.optChain.contracts)) ? runtime.optChain.contracts : [];
@@ -1110,7 +1113,7 @@
     const ins = runtime.insiderData;
     const insLat = ins && ins.latest;
     const trades = (ins && Array.isArray(ins.trades)) ? ins.trades.slice(0, 8) : [];
-    const factors = (ic && Array.isArray(ic.factors)) ? ic.factors.slice(0, 12) : [];
+    const factors = (ic && Array.isArray(ic.factors)) ? ic.factors.slice(0, 20) : [];
     const res = (ic && Array.isArray(ic.resonance)) ? ic.resonance : [];
 
     return `
@@ -1216,6 +1219,82 @@
     `;
   }
 
+  function renderOrderflowSection() {
+    const od = runtime.orderflowData;
+    const lat = od && od.latest ? od.latest : null;
+    const hist = (od && Array.isArray(od.history)) ? od.history.slice(-12).reverse() : [];
+    const signedPct = (v, nd = 2) => (v != null ? `${Number(v) >= 0 ? '+' : ''}${fmtNum(v, nd)}%` : '--');
+    const signedCls = (v) => (v == null ? '' : (Number(v) > 0 ? 'pos' : (Number(v) < 0 ? 'neg' : '')));
+
+    return `
+      <div class="om-card">
+        <div class="om-card-head">
+          <div class="om-card-title"><i class="fas fa-stream"></i> 美股高精度分钟与订单流微结构 · ${esc(runtime.symbol)}</div>
+          <div class="om-badges">
+            <span class="om-tag good">Databento EQUS.MINI · 1m/BBO/TBBO</span>
+            ${od && od.bars_range ? `<span class="om-tag">1m/BBO ${esc(od.bars_range)}</span>` : ''}
+            ${od && od.tbbo_range ? `<span class="om-tag">TBBO ${esc(od.tbbo_range)}</span>` : ''}
+          </div>
+        </div>
+        ${lat ? `
+          <div class="om-kpi-grid six" style="margin-bottom:10px;">
+            <div class="om-kpi">
+              <div class="om-kpi-lbl">收盘偏离日内 VWAP</div>
+              <div class="om-kpi-val ${signedCls(lat.close_vs_vwap_pct)}">${signedPct(lat.close_vs_vwap_pct, 2)}</div>
+              <div class="om-kpi-sub">${lat.intraday_vwap != null ? `VWAP $${fmtNum(lat.intraday_vwap, 2)}` : '--'} · ${esc(lat.date || '')}</div>
+            </div>
+            <div class="om-kpi">
+              <div class="om-kpi-lbl">1分钟已实现波动率</div>
+              <div class="om-kpi-val">${lat.rv_1m_ann != null ? `${fmtNum(lat.rv_1m_ann, 1)}%` : '--'}</div>
+              <div class="om-kpi-sub">低点后放量占比 ${lat.low_recovery_vol_share != null ? `${fmtNum(Number(lat.low_recovery_vol_share) * 100, 1)}%` : '--'}</div>
+            </div>
+            <div class="om-kpi">
+              <div class="om-kpi-lbl">盘口平均价差</div>
+              <div class="om-kpi-val">${lat.avg_spread_bps != null ? `${fmtNum(lat.avg_spread_bps, 2)} bps` : '--'}</div>
+              <div class="om-kpi-sub">流动性摩擦指标</div>
+            </div>
+            <div class="om-kpi">
+              <div class="om-kpi-lbl">日内盘口不平衡 OBI</div>
+              <div class="om-kpi-val ${signedCls(lat.bbo_obi_mean)}">${lat.bbo_obi_mean != null ? `${Number(lat.bbo_obi_mean) >= 0 ? '+' : ''}${fmtNum(lat.bbo_obi_mean, 3)}` : '--'}</div>
+              <div class="om-kpi-sub">尾盘30分 ${lat.bbo_obi_close30m != null ? `${Number(lat.bbo_obi_close30m) >= 0 ? '+' : ''}${fmtNum(lat.bbo_obi_close30m, 3)}` : '--'}</div>
+            </div>
+            <div class="om-kpi">
+              <div class="om-kpi-lbl">主动买卖订单流失衡</div>
+              <div class="om-kpi-val ${signedCls(lat.of_imbalance_pct)}">${signedPct(lat.of_imbalance_pct, 2)}</div>
+              <div class="om-kpi-sub">${lat.tbbo_latest_date ? `${esc(lat.tbbo_latest_date)} · ${fmtInt(lat.of_trade_count)} 笔` : '待同步 TBBO'}</div>
+            </div>
+            <div class="om-kpi">
+              <div class="om-kpi-lbl">鲸鱼大单净流入 ($50k+)</div>
+              <div class="om-kpi-val ${signedCls(lat.of_whale_net_usd)}">${lat.of_whale_net_usd != null ? fmtCompactUsd(lat.of_whale_net_usd) : '--'}</div>
+              <div class="om-kpi-sub">低位区主动买盘 ${lat.of_low_absorption_pct != null ? `${fmtNum(lat.of_low_absorption_pct, 1)}%` : '--'}</div>
+            </div>
+          </div>
+        ` : ''}
+        <div class="om-table-wrap">
+          <table class="om-table">
+            <thead><tr><th>日期</th><th>VWAP偏离</th><th>1m RV</th><th>低点后量比</th><th>价差(bps)</th><th>盘口 OBI</th><th>尾盘 OBI</th><th>订单流失衡</th><th>鲸鱼净额</th><th>低位买盘%</th></tr></thead>
+            <tbody>
+              ${hist.map((r) => `
+                <tr>
+                  <td class="mono">${esc(r.date)}</td>
+                  <td class="${signedCls(r.close_vs_vwap_pct)}">${signedPct(r.close_vs_vwap_pct, 2)}</td>
+                  <td>${r.rv_1m_ann != null ? `${fmtNum(r.rv_1m_ann, 1)}%` : '--'}</td>
+                  <td>${r.low_recovery_vol_share != null ? `${fmtNum(Number(r.low_recovery_vol_share) * 100, 1)}%` : '--'}</td>
+                  <td>${r.avg_spread_bps != null ? fmtNum(r.avg_spread_bps, 2) : '--'}</td>
+                  <td class="${signedCls(r.bbo_obi_mean)}">${r.bbo_obi_mean != null ? `${Number(r.bbo_obi_mean) >= 0 ? '+' : ''}${fmtNum(r.bbo_obi_mean, 3)}` : '--'}</td>
+                  <td class="${signedCls(r.bbo_obi_close30m)}">${r.bbo_obi_close30m != null ? `${Number(r.bbo_obi_close30m) >= 0 ? '+' : ''}${fmtNum(r.bbo_obi_close30m, 3)}` : '--'}</td>
+                  <td class="${signedCls(r.of_imbalance_pct)}">${signedPct(r.of_imbalance_pct, 2)}</td>
+                  <td class="${signedCls(r.of_whale_net_usd)}">${r.of_whale_net_usd != null ? fmtCompactUsd(r.of_whale_net_usd) : '--'}</td>
+                  <td>${r.of_low_absorption_pct != null ? `${fmtNum(r.of_low_absorption_pct, 1)}%` : '--'}</td>
+                </tr>
+              `).join('') || '<tr><td colspan="10" class="om-empty">该标的暂无 Databento 订单流数据（等待回补任务完成）</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
   function renderPage() {
     const host = typeof document !== 'undefined' ? document.getElementById('tabOptions') : null;
     if (!host) return;
@@ -1228,6 +1307,7 @@
         ${renderQualityMacroSection()}
         ${renderOptionsStructureSection()}
         ${renderResearchIcSection()}
+        ${renderOrderflowSection()}
         ${renderFlowSection()}
         ${renderFundamentalsAndPanelSection()}
       </div>

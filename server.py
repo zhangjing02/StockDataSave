@@ -837,6 +837,61 @@ async def api_v1_insiders(
     )
 
 
+@app.get("/api/v1/market/orderflow")
+async def api_v1_orderflow(
+    symbol: Optional[str] = Query(None),
+    limit: int = Query(120, ge=1, le=1000),
+):
+    summary, ssrc = r2.get_json("orderflow/latest_orderflow.json")
+    if not symbol:
+        if not summary:
+            return _err("orderflow/latest_orderflow.json not found yet", status_code=404)
+        return _ok(summary, source=ssrc)
+    sym = symbol.strip().upper()
+    rows, rsrc = r2.get_parquet_rows(f"orderflow/daily_by_sym/{sym}.parquet")
+    if not rows:
+        all_rows, rsrc = r2.get_parquet_rows("orderflow/daily_orderflow.parquet")
+        rows = [r for r in all_rows if str(r.get("symbol") or "").upper() == sym]
+    rows.sort(key=lambda r: str(r.get("date") or ""))
+    if len(rows) > limit:
+        rows = rows[-limit:]
+    latest = ((summary or {}).get("symbols") or {}).get(sym) if isinstance(summary, dict) else (rows[-1] if rows else None)
+    if not latest and not rows:
+        return _err(f"No Databento orderflow data found for {sym}", status_code=404)
+    return _ok(
+        {
+            "symbol": sym,
+            "latest": latest,
+            "bars_range": (summary or {}).get("bars_range", "") if isinstance(summary, dict) else "",
+            "tbbo_range": (summary or {}).get("tbbo_range", "") if isinstance(summary, dict) else "",
+            "count": len(rows),
+            "history": rows,
+        },
+        source="r2" if (ssrc == "r2" or rsrc == "r2") else "local",
+    )
+
+
+@app.get("/api/v1/market/orderflow/intraday")
+async def api_v1_orderflow_intraday(
+    symbol: str = Query(..., min_length=1),
+    days: int = Query(3, ge=1, le=10),
+):
+    sym = symbol.strip().upper()
+    rows, rsrc = r2.get_parquet_rows(f"orderflow/intraday_1m/{sym}.parquet")
+    if not rows:
+        return _err(f"No intraday 1m orderflow found for {sym}", status_code=404)
+    dts = sorted({str(r.get("dt") or "")[:10] for r in rows if r.get("dt")})
+    keep = set(dts[-days:])
+    filtered = [r for r in rows if str(r.get("dt") or "")[:10] in keep]
+    filtered.sort(key=lambda r: str(r.get("ts") or ""))
+    if len(filtered) > 2000:
+        filtered = filtered[-2000:]
+    return _ok(
+        {"symbol": sym, "days": sorted(keep), "count": len(filtered), "rows": filtered},
+        source=rsrc,
+    )
+
+
 @app.get("/api/v1/data/quality")
 async def api_v1_data_quality():
     doc, src = r2.get_json("reports/data_quality.json", os.path.join(DATA_DIR, "data_quality.json"))

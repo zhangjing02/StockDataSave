@@ -1,0 +1,45 @@
+name: Databento EQUS.MINI Daily Orderflow Update
+
+on:
+  schedule:
+    # Mon-Fri 22:30 UTC (after US market close; auto-stops at CREDIT_CUTOFF_DATE=2027-06-28)
+    - cron: '30 22 * * 1-5'
+  workflow_dispatch:
+
+concurrency:
+  group: databento-orderflow-daily
+  cancel-in-progress: false
+
+jobs:
+  daily-orderflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+
+      - name: Install dependencies (incl. databento)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt databento
+
+      - name: Run Incremental Orderflow Update (Credit-Cutoff Guarded)
+        env:
+          DATABENTO_API_KEY: ${{ secrets.DATABENTO_API_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PREFIX: ${{ secrets.R2_PREFIX }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          python databento_orderflow_backfill.py --mode incremental --max-cost-usd 2.0 --execute
+          python build_daily_panel.py
+          python run_factor_ic.py
+          python data_quality_audit.py
