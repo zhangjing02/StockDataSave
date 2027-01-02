@@ -47,11 +47,15 @@ OPTION_CHAIN_SCHEMA = pa.schema(
         ("spot", pa.float64()),
         ("bid", pa.float64()),
         ("ask", pa.float64()),
+        ("bid_size", pa.int64()),
+        ("ask_size", pa.int64()),
         ("mid", pa.float64()),
         ("last_price", pa.float64()),
+        ("last_size", pa.int64()),
         ("close_price", pa.float64()),
         ("spread_pct", pa.float64()),
         ("volume", pa.int64()),
+        ("trade_count", pa.int64()),
         ("open_interest", pa.int64()),
         ("open_interest_date", pa.string()),
         ("notional_vol", pa.float64()),
@@ -87,6 +91,10 @@ OPTION_SUMMARY_SCHEMA = pa.schema(
         ("put_oi", pa.int64()),
         ("total_oi", pa.int64()),
         ("pc_oi_ratio", pa.float64()),
+        ("call_bid_size", pa.int64()),
+        ("call_ask_size", pa.int64()),
+        ("put_bid_size", pa.int64()),
+        ("put_ask_size", pa.int64()),
         ("call_delta_oi", pa.int64()),
         ("put_delta_oi", pa.int64()),
         ("net_delta_oi", pa.int64()),
@@ -399,10 +407,14 @@ def fetch_symbol_alpaca(
 
         bid = _sf(quote.get("bp")) or 0.0
         ask = _sf(quote.get("ap")) or 0.0
+        bid_size = _si(quote.get("bs"))
+        ask_size = _si(quote.get("as"))
         mid = round((bid + ask) / 2.0, 4) if (bid > 0 and ask > 0 and ask >= bid) else (bid or ask or 0.0)
         last_price = _sf(trade.get("p")) or _sf(dbar.get("c")) or mid or 0.0
+        last_size = _si(trade.get("s"))
         close_price = _sf(c.get("close_price")) or _sf(dbar.get("c")) or last_price or 0.0
         vol = _si(dbar.get("v"))
+        trade_count = _si(dbar.get("n"))
         oi = _si(c.get("open_interest"))
         oi_date = str(c.get("open_interest_date") or "").strip()[:10]
 
@@ -433,11 +445,15 @@ def fetch_symbol_alpaca(
                 "spot": float(spot_hint) if (spot_hint and spot_hint > 0) else None,
                 "bid": round(bid, 4),
                 "ask": round(ask, 4),
+                "bid_size": bid_size,
+                "ask_size": ask_size,
                 "mid": round(mid, 4),
                 "last_price": round(last_price, 4),
+                "last_size": last_size,
                 "close_price": round(close_price, 4),
                 "spread_pct": spread_pct,
                 "volume": vol,
+                "trade_count": trade_count,
                 "open_interest": oi,
                 "open_interest_date": oi_date,
                 "notional_vol": round(vol * (mid or last_price) * 100.0, 2),
@@ -555,11 +571,15 @@ def fetch_symbol_yfinance(
                         "spot": round(spot, 4) if spot else None,
                         "bid": round(bid, 4),
                         "ask": round(ask, 4),
+                        "bid_size": 0,
+                        "ask_size": 0,
                         "mid": round(mid, 4),
                         "last_price": round(last_px, 4),
+                        "last_size": 0,
                         "close_price": round(last_px, 4),
                         "spread_pct": spread_pct,
                         "volume": vol,
+                        "trade_count": 0,
                         "open_interest": oi,
                         "open_interest_date": target_dt,
                         "notional_vol": round(vol * (mid or last_px) * 100.0, 2),
@@ -653,6 +673,14 @@ def merge_oi_morning(base_rows: List[Dict[str, Any]], fresh_rows: List[Dict[str,
         if _si(item.get("volume")) == 0 and _si(fr.get("volume")) > 0:
             item["volume"] = _si(fr.get("volume"))
             item["notional_vol"] = fr.get("notional_vol", 0.0)
+        if _si(fr.get("bid_size")) > 0:
+            item["bid_size"] = _si(fr.get("bid_size"))
+        if _si(fr.get("ask_size")) > 0:
+            item["ask_size"] = _si(fr.get("ask_size"))
+        if _si(fr.get("last_size")) > 0:
+            item["last_size"] = _si(fr.get("last_size"))
+        if _si(item.get("trade_count")) == 0 and _si(fr.get("trade_count")) > 0:
+            item["trade_count"] = _si(fr.get("trade_count"))
         if item.get("iv") is None and fr.get("iv") is not None:
             item["iv"] = fr["iv"]
         if item.get("delta") is None and fr.get("delta") is not None:
@@ -701,6 +729,10 @@ def compute_symbol_summary(rows: List[Dict[str, Any]], dt: str, symbol: str, sna
             "put_oi": 0,
             "total_oi": 0,
             "pc_oi_ratio": None,
+            "call_bid_size": 0,
+            "call_ask_size": 0,
+            "put_bid_size": 0,
+            "put_ask_size": 0,
             "call_delta_oi": 0,
             "put_delta_oi": 0,
             "net_delta_oi": 0,
@@ -728,6 +760,10 @@ def compute_symbol_summary(rows: List[Dict[str, Any]], dt: str, symbol: str, sna
     put_vol = sum(_si(r["volume"]) for r in put_rows)
     call_oi = sum(_si(r["open_interest"]) for r in call_rows)
     put_oi = sum(_si(r["open_interest"]) for r in put_rows)
+    call_bid_size = sum(_si(r.get("bid_size")) for r in call_rows)
+    call_ask_size = sum(_si(r.get("ask_size")) for r in call_rows)
+    put_bid_size = sum(_si(r.get("bid_size")) for r in put_rows)
+    put_ask_size = sum(_si(r.get("ask_size")) for r in put_rows)
     call_d_oi = sum(_si(r["delta_oi"]) for r in call_rows if r.get("delta_oi") is not None)
     put_d_oi = sum(_si(r["delta_oi"]) for r in put_rows if r.get("delta_oi") is not None)
 
@@ -809,6 +845,10 @@ def compute_symbol_summary(rows: List[Dict[str, Any]], dt: str, symbol: str, sna
         "put_oi": put_oi,
         "total_oi": call_oi + put_oi,
         "pc_oi_ratio": round(put_oi / call_oi, 3) if call_oi > 0 else None,
+        "call_bid_size": call_bid_size,
+        "call_ask_size": call_ask_size,
+        "put_bid_size": put_bid_size,
+        "put_ask_size": put_ask_size,
         "call_delta_oi": call_d_oi,
         "put_delta_oi": put_d_oi,
         "net_delta_oi": call_d_oi - put_d_oi,
@@ -839,10 +879,19 @@ def rows_to_chain_table(rows: List[Dict[str, Any]]) -> pa.Table:
 
 
 def rows_to_summary_table(rows: List[Dict[str, Any]]) -> pa.Table:
+    int_defaults = {
+        "contract_count", "call_vol", "put_vol", "total_vol",
+        "call_oi", "put_oi", "total_oi",
+        "call_bid_size", "call_ask_size", "put_bid_size", "put_ask_size",
+        "call_delta_oi", "put_delta_oi", "net_delta_oi", "unusual_count",
+    }
     cols = {}
     for field in OPTION_SUMMARY_SCHEMA:
         name = field.name
-        cols[name] = pa.array([r.get(name) for r in rows], type=field.type)
+        if name in int_defaults:
+            cols[name] = pa.array([_si(r.get(name)) for r in rows], type=field.type)
+        else:
+            cols[name] = pa.array([r.get(name) for r in rows], type=field.type)
     return pa.table(cols, schema=OPTION_SUMMARY_SCHEMA)
 
 

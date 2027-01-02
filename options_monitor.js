@@ -19,7 +19,12 @@
     panelMeta: null,
     chainExp: 'ALL',
     chainType: 'all',
+    chainMoneyness: 'all',
     chainMinOi: 0,
+    strikeChartMetric: 'oi', // 'oi' | 'book' | 'vol'
+    selectedContract: '',
+    payoffSide: 'buy', // 'buy' | 'sell'
+    payoffQty: 1,
     flowDirectionalOnly: true,
     flowType: 'all',
     lastLoadedSym: '',
@@ -66,6 +71,160 @@
     return `$${abs.toFixed(0)}`;
   }
 
+  function normCdf(x) {
+    const sign = x < 0 ? -1 : 1;
+    const ax = Math.abs(x) / Math.SQRT2;
+    const t = 1.0 / (1.0 + 0.3275911 * ax);
+    const y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+    return 0.5 * (1.0 + sign * y);
+  }
+
+  function bsTheoPrice(spot, strike, tYears, r, iv, optType) {
+    if (spot <= 0 || strike <= 0 || tYears <= 0 || iv <= 0.001) {
+      return optType === 'call' ? Math.max(0, spot - strike) : Math.max(0, strike - spot);
+    }
+    const sqrtT = Math.sqrt(tYears);
+    const d1 = (Math.log(spot / strike) + (r + 0.5 * iv * iv) * tYears) / (iv * sqrtT);
+    const d2 = d1 - iv * sqrtT;
+    const disc = Math.exp(-r * tYears);
+    if (optType === 'call') {
+      return Math.max(0, spot * normCdf(d1) - strike * disc * normCdf(d2));
+    }
+    return Math.max(0, strike * disc * normCdf(-d2) - spot * normCdf(-d1));
+  }
+
+  function getRiskFreeRate() {
+    const dgs3 = runtime.macro && runtime.macro.latest && runtime.macro.latest.series && runtime.macro.latest.series.DGS3MO;
+    if (dgs3 && Number.isFinite(Number(dgs3.latest_value))) {
+      return Math.max(0, Math.min(0.2, Number(dgs3.latest_value) / 100));
+    }
+    return 0.045;
+  }
+
+  function getOptionPrice(contract, side) {
+    const bid = Number(contract.bid || 0);
+    const ask = Number(contract.ask || 0);
+    const mid = Number(contract.mid || 0);
+    const last = Number(contract.last_price || 0);
+    if (side === 'buy') {
+      if (ask > 0) return ask;
+      if (mid > 0) return mid;
+      if (last > 0) return last;
+      return bid > 0 ? bid : 0;
+    }
+    if (bid > 0) return bid;
+    if (mid > 0) return mid;
+    if (last > 0) return last;
+    return ask > 0 ? ask : 0;
+  }
+
+  function classifyMoneyness(contract, spot) {
+    const k = Number(contract.strike || 0);
+    const isCall = contract.option_type === 'call';
+    if (!spot || spot <= 0 || !k) {
+      return { code: 'OTM', label: '未知', cls: 'otm', distPct: 0, intrinsic: 0, timeValue: 0 };
+    }
+    const rawDiffPct = ((k - spot) / spot) * 100;
+    const intrinsic = isCall ? Math.max(0, spot - k) : Math.max(0, k - spot);
+    const refPx = Number(contract.mid || 0) > 0 ? Number(contract.mid) : Number(contract.last_price || 0);
+    const timeValue = Math.max(0, refPx - intrinsic);
+    if (Math.abs(rawDiffPct) <= 2.0) {
+      return { code: 'ATM', label: '平值 ATM', cls: 'atm', distPct: rawDiffPct, intrinsic, timeValue };
+    }
+    const isItm = isCall ? (spot > k) : (spot < k);
+    return isItm
+      ? { code: 'ITM', label: '价内 ITM', cls: 'itm', distPct: rawDiffPct, intrinsic, timeValue }
+      : { code: 'OTM', label: '价外 OTM', cls: 'otm', distPct: rawDiffPct, intrinsic, timeValue };
+  }
+
+  function computeContractAnalysis(contract, spot, side, qty) {
+    const safeQty = Math.max(1, Math.round(Number(qty) || 1));
+    const mult = 100 * safeQty;
+    const isCall = contract.option_type === 'call';
+    const isBuy = side === 'buy';
+    const k = Number(contract.strike || 0);
+    const s0 = spot && spot > 0 ? Number(spot) : Number(contract.spot || k);
+    const entry = getOptionPrice(contract, side);
+    const premiumTotal = entry * mult;
+    const breakeven = isCall ? (k + entry) : Math.max(0, k - entry);
+    const beDistPct = s0 > 0 ? ((breakeven / s0 - 1) * 100) : 0;
+    const m = classifyMoneyness(contract, s0);
+
+    let maxLossUsd = null;
+    let maxLossLabel = '';
+    let maxGainUsd = null;
+    let maxGainLabel = '';
+    if (isBuy) {
+      maxLossUsd = premiumTotal;
+      maxLossLabel = `-${fmtUnsignedUsd(premiumTotal)}`;
+      if (isCall) {
+        maxGainLabel = '理论无限（随股价上涨）';
+      } else {
+        maxGainUsd = Math.max(0, (k - entry) * mult);
+        maxGainLabel = `+${fmtUnsignedUsd(maxGainUsd)}`;
+      }
+    } else {
+      maxGainUsd = premiumTotal;
+      maxGainLabel = `+${fmtUnsignedUsd(premiumTotal)}`;
+      if (isCall) {
+        maxLossLabel = '理论无限（裸卖看涨风险极高）';
+      } else {
+        maxLossUsd = Math.max(0, (k - entry) * mult);
+        maxLossLabel = `-${fmtUnsignedUsd(maxLossUsd)}`;
+      }
+    }
+
+    const deltaAbs = contract.delta != null ? Math.abs(Number(contract.delta)) : null;
+    const itmProbPct = deltaAbs != null ? (deltaAbs * 100) : null;
+    const dailyThetaUsd = contract.theta != null ? (Number(contract.theta) * mult * (isBuy ? 1 : -1)) : null;
+
+    // X-axis range covering Spot, Strike, Breakeven comfortably
+    const spanBase = Math.max(Math.abs(s0 - k), Math.abs(breakeven - s0), s0 * 0.14, entry * 2.5, 2);
+    const pMin = Math.max(0.01, Math.min(s0, k, breakeven) - spanBase * 0.7);
+    const pMax = Math.max(s0, k, breakeven) + spanBase * 0.7;
+    const steps = 90;
+    const dte = Math.max(0, Number(contract.dte || 0));
+    const iv = Number(contract.iv || 0);
+    const r = getRiskFreeRate();
+    const expiryPts = [];
+    const t0Pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const px = pMin + ((pMax - pMin) * i) / steps;
+      const intr = isCall ? Math.max(0, px - k) : Math.max(0, k - px);
+      const pnl = (isBuy ? (intr - entry) : (entry - intr)) * mult;
+      expiryPts.push({ price: px, pnl });
+      if (iv > 0.001 && dte >= 1) {
+        const theo = bsTheoPrice(px, k, dte / 365.0, r, iv, contract.option_type);
+        const t0Pnl = (isBuy ? (theo - entry) : (entry - theo)) * mult;
+        t0Pts.push({ price: px, pnl: t0Pnl });
+      }
+    }
+
+    return {
+      qty: safeQty,
+      side,
+      isCall,
+      isBuy,
+      spot: s0,
+      strike: k,
+      entry,
+      premiumTotal,
+      breakeven,
+      beDistPct,
+      maxLossUsd,
+      maxLossLabel,
+      maxGainUsd,
+      maxGainLabel,
+      itmProbPct,
+      dailyThetaUsd,
+      moneyness: m,
+      pMin,
+      pMax,
+      expiryPts,
+      t0Pts,
+    };
+  }
+
   function isUsOptionable(sym) {
     if (!sym) return false;
     const s = String(sym).toUpperCase();
@@ -81,6 +240,26 @@
     return Array.from(new Set([...(cfg.stocks || []), ...(cfg.etfs || [])])).sort();
   }
 
+  function pickDefaultContract(contracts, spot) {
+    if (!Array.isArray(contracts) || !contracts.length) return '';
+    if (runtime.selectedContract && contracts.some((c) => c.contract_symbol === runtime.selectedContract)) {
+      return runtime.selectedContract;
+    }
+    const s0 = Number(spot || 0);
+    const pool = contracts.filter((c) => (Number(c.open_interest || 0) > 0 || Number(c.volume || 0) > 0) && Number(c.dte || 0) >= 7 && Number(c.dte || 0) <= 60);
+    const src = pool.length ? pool : contracts;
+    const ranked = src.slice().sort((a, b) => {
+      const distA = s0 > 0 ? Math.abs(Number(a.strike) - s0) / s0 : 0;
+      const distB = s0 > 0 ? Math.abs(Number(b.strike) - s0) / s0 : 0;
+      const liqA = Math.log10(Number(a.open_interest || 0) + Number(a.volume || 0) + 10);
+      const liqB = Math.log10(Number(b.open_interest || 0) + Number(b.volume || 0) + 10);
+      const scoreA = liqA - distA * 18 + (a.option_type === 'call' ? 0.2 : 0);
+      const scoreB = liqB - distB * 18 + (b.option_type === 'call' ? 0.2 : 0);
+      return scoreB - scoreA;
+    });
+    return ranked[0] ? ranked[0].contract_symbol : '';
+  }
+
   function setActiveSymbol(sym) {
     if (!sym) return;
     if (isUsOptionable(sym)) {
@@ -94,6 +273,7 @@
     const tab = typeof document !== 'undefined' ? document.getElementById('tabOptions') : null;
     if (tab && tab.style.display !== 'none' && runtime.symbol !== runtime.lastLoadedSym) {
       runtime.chainExp = 'ALL';
+      runtime.selectedContract = '';
       refreshSymbolView(runtime.symbol);
     }
   }
@@ -140,7 +320,6 @@
     }
     await Promise.all(tasks);
 
-    // Ensure current symbol exists in overview if overview loaded
     const avail = getOptionableSymbols();
     if (avail.length > 0 && !avail.includes(runtime.symbol)) {
       runtime.symbol = avail.includes('AAPL') ? 'AAPL' : avail[0];
@@ -175,6 +354,9 @@
     runtime.optChain = chainRes || null;
     runtime.pitData = pitRes || null;
     if (panelRes && panelRes.meta) runtime.panelMeta = panelRes.meta;
+    const spot = runtime.optSummary ? runtime.optSummary.spot : 0;
+    const cList = (runtime.optChain && Array.isArray(runtime.optChain.contracts)) ? runtime.optChain.contracts : [];
+    runtime.selectedContract = pickDefaultContract(cList, spot);
   }
 
   async function selectOptionSymbol(sym) {
@@ -184,12 +366,40 @@
     runtime.lastUsSymbol = target;
     runtime.nonOptionNotice = '';
     runtime.chainExp = 'ALL';
+    runtime.selectedContract = '';
     if (typeof root.onSelectSymbol === 'function' && String(root.currentSymbol || '').toUpperCase() !== target) {
       runtime.lastLoadedSym = '';
       root.onSelectSymbol(target);
       return;
     }
     await refreshSymbolView(target);
+  }
+
+  function selectContract(contractSymbol) {
+    if (!contractSymbol) return;
+    runtime.selectedContract = contractSymbol;
+    renderPage();
+    setTimeout(() => {
+      const el = document.getElementById('omPayoffInspector');
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }, 30);
+  }
+
+  function setPayoffSide(side) {
+    runtime.payoffSide = side === 'sell' ? 'sell' : 'buy';
+    renderPage();
+  }
+
+  function setPayoffQty(val) {
+    runtime.payoffQty = Math.max(1, Math.min(500, Math.round(Number(val) || 1)));
+    renderPage();
+  }
+
+  function setStrikeChartMetric(metric) {
+    runtime.strikeChartMetric = (metric === 'book' || metric === 'vol') ? metric : 'oi';
+    renderPage();
   }
 
   async function toggleFlowDirectional(checked) {
@@ -211,6 +421,11 @@
 
   function setChainType(val) {
     runtime.chainType = val || 'all';
+    renderPage();
+  }
+
+  function setChainMoneyness(val) {
+    runtime.chainMoneyness = val || 'all';
     renderPage();
   }
 
@@ -260,11 +475,70 @@
     }
   }
 
+  function renderOrderBookStrip(contracts) {
+    let callOi = 0, putOi = 0, callBid = 0, callAsk = 0, putBid = 0, putAsk = 0, callVol = 0, putVol = 0, trades = 0;
+    contracts.forEach((c) => {
+      if (runtime.chainExp !== 'ALL' && c.expiration !== runtime.chainExp) return;
+      const oi = Number(c.open_interest || 0);
+      const vol = Number(c.volume || 0);
+      const bs = Number(c.bid_size || 0);
+      const as = Number(c.ask_size || 0);
+      trades += Number(c.trade_count || 0);
+      if (c.option_type === 'call') {
+        callOi += oi;
+        callVol += vol;
+        callBid += bs;
+        callAsk += as;
+      } else {
+        putOi += oi;
+        putVol += vol;
+        putBid += bs;
+        putAsk += as;
+      }
+    });
+    const totOi = callOi + putOi;
+    const totBid = callBid + putBid;
+    const totAsk = callAsk + putAsk;
+    const totVol = callVol + putVol;
+    const callOiPct = totOi > 0 ? (callOi / totOi) * 100 : 50;
+    const bidPct = (totBid + totAsk) > 0 ? (totBid / (totBid + totAsk)) * 100 : 50;
+    const callVolPct = totVol > 0 ? (callVol / totVol) * 100 : 50;
+    const imb = totAsk > 0 ? (totBid / totAsk) : null;
+    const hasBook = (totBid + totAsk) > 0;
+    const expLabel = runtime.chainExp === 'ALL' ? '全部到期日' : runtime.chainExp;
+
+    return `
+      <div class="om-book-strip">
+        <div class="om-book-card">
+          <div class="om-book-head"><span>持有订单量 (OI · ${esc(expLabel)})</span><strong>${fmtInt(totOi)} 张</strong></div>
+          <div class="om-ratio-bar"><span class="seg-call" style="width:${callOiPct.toFixed(1)}%"></span><span class="seg-put" style="width:${(100 - callOiPct).toFixed(1)}%"></span></div>
+          <div class="om-book-foot"><span class="c-call">看涨 ${fmtInt(callOi)}</span><span class="c-put">看跌 ${fmtInt(putOi)}</span></div>
+        </div>
+        <div class="om-book-card">
+          <div class="om-book-head"><span>挂买单量 (Bid Size)</span><strong>${hasBook ? `${fmtInt(totBid)} 张` : '待同步'}</strong></div>
+          <div class="om-ratio-bar"><span class="seg-bid" style="width:${bidPct.toFixed(1)}%"></span><span class="seg-ask" style="width:${(100 - bidPct).toFixed(1)}%"></span></div>
+          <div class="om-book-foot"><span class="c-call">Call 挂买 ${fmtInt(callBid)}</span><span class="c-put">Put 挂买 ${fmtInt(putBid)}</span></div>
+        </div>
+        <div class="om-book-card">
+          <div class="om-book-head"><span>挂卖单量 (Ask Size)</span><strong>${hasBook ? `${fmtInt(totAsk)} 张` : '待同步'}</strong></div>
+          <div class="om-book-sub">${hasBook && imb !== null ? `买/卖挂单比 <strong>${imb.toFixed(2)}</strong>（${imb >= 1.15 ? '买盘偏厚' : (imb <= 0.85 ? '卖压偏重' : '相对均衡')}）` : '下次期权同步后显示真实买卖一挂单张数'}</div>
+          <div class="om-book-foot"><span class="c-call">Call 挂卖 ${fmtInt(callAsk)}</span><span class="c-put">Put 挂卖 ${fmtInt(putAsk)}</span></div>
+        </div>
+        <div class="om-book-card">
+          <div class="om-book-head"><span>当日成交量 (Vol)</span><strong>${fmtInt(totVol)} 张</strong></div>
+          <div class="om-ratio-bar"><span class="seg-call" style="width:${callVolPct.toFixed(1)}%"></span><span class="seg-put" style="width:${(100 - callVolPct).toFixed(1)}%"></span></div>
+          <div class="om-book-foot"><span class="c-call">Call ${fmtInt(callVol)}</span><span class="c-put">Put ${fmtInt(putVol)}</span>${trades > 0 ? `<span class="om-muted">${fmtInt(trades)} 笔</span>` : ''}</div>
+        </div>
+      </div>
+    `;
+  }
+
   function renderStrikeChartSvg(chain, summary) {
     const contracts = (chain && Array.isArray(chain.contracts)) ? chain.contracts : [];
     const spot = summary && Number(summary.spot) > 0 ? Number(summary.spot) : 0;
+    const metric = runtime.strikeChartMetric;
     if (!contracts.length || !spot) {
-      return '<div class="om-empty">暂无足够的期权持仓数据用于绘制行权价结构图</div>';
+      return '<div class="om-empty">暂无足够的期权数据用于绘制行权价结构图</div>';
     }
     const lowK = spot * 0.75;
     const highK = spot * 1.25;
@@ -273,18 +547,23 @@
       if (runtime.chainExp !== 'ALL' && c.expiration !== runtime.chainExp) return;
       const k = Number(c.strike);
       if (k < lowK || k > highK) return;
-      const oi = Number(c.open_interest || 0);
-      if (oi <= 0) return;
-      if (!buckets.has(k)) buckets.set(k, { strike: k, callOi: 0, putOi: 0 });
+      const leftV = metric === 'book'
+        ? Number(c.bid_size || 0)
+        : (metric === 'vol' ? (c.option_type === 'call' ? Number(c.volume || 0) : 0) : (c.option_type === 'call' ? Number(c.open_interest || 0) : 0));
+      const rightV = metric === 'book'
+        ? Number(c.ask_size || 0)
+        : (metric === 'vol' ? (c.option_type === 'put' ? Number(c.volume || 0) : 0) : (c.option_type === 'put' ? Number(c.open_interest || 0) : 0));
+      if (leftV <= 0 && rightV <= 0) return;
+      if (!buckets.has(k)) buckets.set(k, { strike: k, left: 0, right: 0 });
       const b = buckets.get(k);
-      if (c.option_type === 'call') b.callOi += oi;
-      else b.putOi += oi;
+      b.left += leftV;
+      b.right += rightV;
     });
     const list = Array.from(buckets.values()).sort((a, b) => a.strike - b.strike);
     if (!list.length) {
-      return '<div class="om-empty">Spot ±25% 区间内暂无有效 OI 分布</div>';
+      return `<div class="om-empty">Spot ±25% 区间内暂无有效${metric === 'book' ? '挂单' : (metric === 'vol' ? '成交' : '持仓 OI')}分布</div>`;
     }
-    const maxOi = Math.max(...list.map((d) => Math.max(d.callOi, d.putOi)), 1);
+    const maxV = Math.max(...list.map((d) => Math.max(d.left, d.right)), 1);
     const W = 820;
     const H = 220;
     const padL = 56;
@@ -298,14 +577,18 @@
     const spanS = Math.max(maxS - minS, 1);
     const xOf = (s) => padL + ((s - minS) / spanS) * plotW;
     const barW = Math.max(3, Math.min(14, (plotW / list.length) * 0.42));
+    const lblL = metric === 'book' ? '挂买单 Bid' : (metric === 'vol' ? 'Call 成交' : 'Call OI');
+    const lblR = metric === 'book' ? '挂卖单 Ask' : (metric === 'vol' ? 'Put 成交' : 'Put OI');
+    const colL = metric === 'book' ? 'rgba(16,185,129,0.82)' : 'rgba(0,245,212,0.78)';
+    const colR = metric === 'book' ? 'rgba(251,113,133,0.82)' : 'rgba(255,94,94,0.78)';
 
     let barsSvg = '';
     list.forEach((d) => {
       const x = xOf(d.strike);
-      const ch = (d.callOi / maxOi) * plotH;
-      const ph = (d.putOi / maxOi) * plotH;
-      barsSvg += `<rect x="${(x - barW).toFixed(1)}" y="${(padT + plotH - ch).toFixed(1)}" width="${barW.toFixed(1)}" height="${ch.toFixed(1)}" fill="rgba(0,245,212,0.78)" rx="1"><title>Strike ${d.strike} · Call OI ${fmtInt(d.callOi)}</title></rect>`;
-      barsSvg += `<rect x="${x.toFixed(1)}" y="${(padT + plotH - ph).toFixed(1)}" width="${barW.toFixed(1)}" height="${ph.toFixed(1)}" fill="rgba(255,94,94,0.78)" rx="1"><title>Strike ${d.strike} · Put OI ${fmtInt(d.putOi)}</title></rect>`;
+      const lh = (d.left / maxV) * plotH;
+      const rh = (d.right / maxV) * plotH;
+      barsSvg += `<rect x="${(x - barW).toFixed(1)}" y="${(padT + plotH - lh).toFixed(1)}" width="${barW.toFixed(1)}" height="${lh.toFixed(1)}" fill="${colL}" rx="1"><title>行权价 ${d.strike} · ${lblL} ${fmtInt(d.left)}</title></rect>`;
+      barsSvg += `<rect x="${x.toFixed(1)}" y="${(padT + plotH - rh).toFixed(1)}" width="${barW.toFixed(1)}" height="${rh.toFixed(1)}" fill="${colR}" rx="1"><title>行权价 ${d.strike} · ${lblR} ${fmtInt(d.right)}</title></rect>`;
     });
 
     const markers = [];
@@ -324,7 +607,7 @@
       const mAnchor = closeLabels ? (mx < xOf(spot) ? 'end' : 'start') : 'middle';
       const mxText = closeLabels ? (mx < xOf(spot) ? mx - 4 : mx + 4) : mx;
       const myText = closeLabels ? padT + 14 : padT - 8;
-      markers.push(`<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${padT + plotH}" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="2,2" /><text x="${mxText.toFixed(1)}" y="${myText}" fill="#fbbf24" font-size="9.5" text-anchor="${mAnchor}">MP ${mp}</text>`);
+      markers.push(`<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${padT + plotH}" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="2,2" /><text x="${mxText.toFixed(1)}" y="${myText}" fill="#fbbf24" font-size="9.5" text-anchor="${mAnchor}">最大痛点 ${mp}</text>`);
     }
 
     const tickStep = Math.max(1, Math.ceil(list.length / 8));
@@ -338,12 +621,198 @@
     return `
       <svg viewBox="0 0 ${W} ${H}" class="om-svg-chart" preserveAspectRatio="xMidYMid meet">
         <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="rgba(255,255,255,0.16)" />
-        <text x="${padL - 6}" y="${padT + 8}" fill="rgba(255,255,255,0.5)" font-size="9.5" text-anchor="end">${fmtInt(maxOi)}</text>
+        <text x="${padL - 6}" y="${padT + 8}" fill="rgba(255,255,255,0.5)" font-size="9.5" text-anchor="end">${fmtInt(maxV)}</text>
         <text x="${padL - 6}" y="${padT + plotH}" fill="rgba(255,255,255,0.45)" font-size="9.5" text-anchor="end">0</text>
         ${barsSvg}
         ${markers.join('')}
         ${xTicks}
       </svg>
+    `;
+  }
+
+  function renderPayoffSvg(contract, a) {
+    const W = 820;
+    const H = 258;
+    const padL = 68;
+    const padR = 24;
+    const padT = 38;
+    const padB = 34;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const allPnl = a.expiryPts.map((p) => p.pnl).concat(a.t0Pts.map((p) => p.pnl)).concat([0]);
+    let yMin = Math.min(...allPnl);
+    let yMax = Math.max(...allPnl);
+    const ySpan = Math.max(yMax - yMin, a.premiumTotal, 100);
+    yMin -= ySpan * 0.12;
+    yMax += ySpan * 0.12;
+    const xSpan = Math.max(a.pMax - a.pMin, 1);
+
+    const xOf = (px) => padL + ((px - a.pMin) / xSpan) * plotW;
+    const yOf = (pnl) => padT + ((yMax - pnl) / (yMax - yMin)) * plotH;
+    const y0 = yOf(0);
+
+    // Top ITM / OTM band split at Strike
+    const kx = Math.max(padL, Math.min(W - padR, xOf(a.strike)));
+    const leftIsItm = !a.isCall;
+    const itmBand = `
+      <rect x="${padL}" y="8" width="${Math.max(0, kx - padL).toFixed(1)}" height="18" fill="${leftIsItm ? 'rgba(0,245,212,0.16)' : 'rgba(148,163,184,0.12)'}" rx="3" />
+      <rect x="${kx.toFixed(1)}" y="8" width="${Math.max(0, W - padR - kx).toFixed(1)}" height="18" fill="${leftIsItm ? 'rgba(148,163,184,0.12)' : 'rgba(0,245,212,0.16)'}" rx="3" />
+      <text x="${((padL + kx) / 2).toFixed(1)}" y="20" fill="${leftIsItm ? '#34d399' : 'rgba(255,255,255,0.55)'}" font-size="10" font-weight="600" text-anchor="middle">${leftIsItm ? '价内区 ITM（有内在价值）' : '价外区 OTM（到期归零）'}</text>
+      <text x="${((kx + W - padR) / 2).toFixed(1)}" y="20" fill="${leftIsItm ? 'rgba(255,255,255,0.55)' : '#34d399'}" font-size="10" font-weight="600" text-anchor="middle">${leftIsItm ? '价外区 OTM（到期归零）' : '价内区 ITM（有内在价值）'}</text>
+    `;
+
+    // Profit (green) and Loss (red) polygons around y0
+    const profitPts = [`${xOf(a.expiryPts[0].price).toFixed(1)},${y0.toFixed(1)}`];
+    const lossPts = [`${xOf(a.expiryPts[0].price).toFixed(1)},${y0.toFixed(1)}`];
+    a.expiryPts.forEach((p) => {
+      const xp = xOf(p.price).toFixed(1);
+      profitPts.push(`${xp},${Math.min(y0, yOf(p.pnl)).toFixed(1)}`);
+      lossPts.push(`${xp},${Math.max(y0, yOf(p.pnl)).toFixed(1)}`);
+    });
+    const lastX = xOf(a.expiryPts[a.expiryPts.length - 1].price).toFixed(1);
+    profitPts.push(`${lastX},${y0.toFixed(1)}`);
+    lossPts.push(`${lastX},${y0.toFixed(1)}`);
+
+    const expLine = a.expiryPts.map((p) => `${xOf(p.price).toFixed(1)},${yOf(p.pnl).toFixed(1)}`).join(' ');
+    const t0Line = a.t0Pts.length ? a.t0Pts.map((p) => `${xOf(p.price).toFixed(1)},${yOf(p.pnl).toFixed(1)}`).join(' ') : '';
+
+    // Vertical markers (staggered vertically to prevent overlap)
+    const rawMarkers = [
+      { key: 'spot', px: a.spot, label: `现价 $${a.spot.toFixed(2)}`, color: '#38bdf8', dash: '4,3', row: 0 },
+      { key: 'strike', px: a.strike, label: `行权 $${a.strike.toFixed(1)}`, color: '#a78bfa', dash: '2,2', row: 1 },
+      { key: 'be', px: a.breakeven, label: `平衡 $${a.breakeven.toFixed(2)}`, color: '#fbbf24', dash: '5,2', row: 2 },
+    ].filter((m) => m.px >= a.pMin && m.px <= a.pMax).sort((x, y) => x.px - y.px);
+
+    const markerSvg = rawMarkers.map((m, idx) => {
+      const mx = xOf(m.px);
+      const prev = idx > 0 ? xOf(rawMarkers[idx - 1].px) : -999;
+      const closePrev = Math.abs(mx - prev) < 76;
+      const yTxt = padT + 12 + (closePrev ? 16 * ((idx % 2) + 1) : 0);
+      const anchor = mx < padL + 58 ? 'start' : (mx > W - padR - 58 ? 'end' : 'middle');
+      const tx = anchor === 'start' ? mx + 4 : (anchor === 'end' ? mx - 4 : mx);
+      return `<line x1="${mx.toFixed(1)}" y1="${padT}" x2="${mx.toFixed(1)}" y2="${padT + plotH}" stroke="${m.color}" stroke-width="1.35" stroke-dasharray="${m.dash}" /><text x="${tx.toFixed(1)}" y="${yTxt.toFixed(1)}" fill="${m.color}" font-size="10" font-weight="600" text-anchor="${anchor}">${esc(m.label)}</text>`;
+    }).join('');
+
+    // X ticks
+    const tickCount = 7;
+    let xTicks = '';
+    for (let i = 0; i <= tickCount; i++) {
+      const px = a.pMin + (xSpan * i) / tickCount;
+      xTicks += `<text x="${xOf(px).toFixed(1)}" y="${H - 12}" fill="rgba(255,255,255,0.52)" font-size="10" text-anchor="middle">$${px.toFixed(0)}</text>`;
+    }
+
+    return `
+      <svg viewBox="0 0 ${W} ${H}" class="om-svg-chart om-payoff-svg" preserveAspectRatio="xMidYMid meet">
+        ${itmBand}
+        <polygon points="${profitPts.join(' ')}" fill="rgba(16,185,129,0.22)" />
+        <polygon points="${lossPts.join(' ')}" fill="rgba(248,113,113,0.20)" />
+        <line x1="${padL}" y1="${y0.toFixed(1)}" x2="${W - padR}" y2="${y0.toFixed(1)}" stroke="rgba(255,255,255,0.34)" stroke-width="1.1" />
+        <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="rgba(255,255,255,0.12)" />
+        ${t0Line ? `<polyline points="${t0Line}" fill="none" stroke="#c084fc" stroke-width="1.6" stroke-dasharray="5,4" />` : ''}
+        <polyline points="${expLine}" fill="none" stroke="#22d3ee" stroke-width="2.3" />
+        ${markerSvg}
+        <text x="${padL - 7}" y="${padT + 9}" fill="#34d399" font-size="9.5" text-anchor="end">${fmtCompactUsd(yMax)}</text>
+        <text x="${padL - 7}" y="${(y0 + 3).toFixed(1)}" fill="rgba(255,255,255,0.75)" font-size="9.5" text-anchor="end">$0</text>
+        <text x="${padL - 7}" y="${padT + plotH}" fill="#f87171" font-size="9.5" text-anchor="end">${fmtCompactUsd(yMin)}</text>
+        ${xTicks}
+      </svg>
+    `;
+  }
+
+  function renderPayoffInspector(contracts, summary) {
+    if (!contracts.length) return '';
+    const spot = summary && Number(summary.spot) > 0 ? Number(summary.spot) : 0;
+    const activeSym = pickDefaultContract(contracts, spot);
+    const c = contracts.find((r) => r.contract_symbol === activeSym) || contracts[0];
+    if (!c) return '';
+
+    const a = computeContractAnalysis(c, spot, runtime.payoffSide, runtime.payoffQty);
+    const sideLabel = a.isBuy ? '做多买方' : '做空卖方';
+    const typeLabel = a.isCall ? '看涨期权 Call' : '看跌期权 Put';
+    const bs = Number(c.bid_size || 0);
+    const as = Number(c.ask_size || 0);
+    const bidPct = (bs + as) > 0 ? (bs / (bs + as)) * 100 : 50;
+    const spreadTxt = c.spread_pct != null ? `${fmtNum(c.spread_pct, 1)}%` : '--';
+    const beVerb = a.beDistPct >= 0 ? '需涨' : '需跌';
+
+    return `
+      <div id="omPayoffInspector" class="om-inspector">
+        <div class="om-inspector-head">
+          <div class="om-inspector-title">
+            <span class="om-cp ${a.isCall ? 'call' : 'put'}">${a.isCall ? 'CALL 看涨' : 'PUT 看跌'}</span>
+            <strong>${esc(c.underlying)} · ${esc(c.expiration)}（剩 ${c.dte} 天）· $${fmtNum(a.strike, 2)} ${esc(typeLabel)}</strong>
+            <span class="om-mny ${a.moneyness.cls}">${esc(a.moneyness.label)}</span>
+            <span class="om-muted mono">${esc(c.contract_symbol)}</span>
+          </div>
+          <div class="om-inspector-controls">
+            <div class="om-seg">
+              <button type="button" class="${a.isBuy ? 'active buy' : ''}" onclick="window.OptionsMonitorModule.setPayoffSide('buy')">买入开仓 (${a.isCall ? '看大涨' : '看大跌'})</button>
+              <button type="button" class="${!a.isBuy ? 'active sell' : ''}" onclick="window.OptionsMonitorModule.setPayoffSide('sell')">卖出开仓 (${a.isCall ? '收租/看滞涨' : '收租/看支撑'})</button>
+            </div>
+            <label class="om-qty-lbl">张数
+              <input class="om-input" type="number" min="1" max="500" value="${a.qty}" onchange="window.OptionsMonitorModule.setPayoffQty(this.value)" />
+              <span class="om-muted">= ${a.qty * 100} 股</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="om-kpi-grid four" style="margin-bottom:10px;">
+          <div class="om-kpi">
+            <div class="om-kpi-lbl">状态与价值拆解</div>
+            <div class="om-kpi-val">${esc(a.moneyness.label)} <span class="om-small">距现价 ${a.moneyness.distPct >= 0 ? '+' : ''}${fmtNum(a.moneyness.distPct, 1)}%</span></div>
+            <div class="om-kpi-sub">内在 $${fmtNum(a.moneyness.intrinsic, 2)} · 时间 $${fmtNum(a.moneyness.timeValue, 2)}</div>
+          </div>
+          <div class="om-kpi">
+            <div class="om-kpi-lbl">盈亏平衡点（${esc(sideLabel)}）</div>
+            <div class="om-kpi-val">$${fmtNum(a.breakeven, 2)}</div>
+            <div class="om-kpi-sub">${beVerb} ${Math.abs(a.beDistPct).toFixed(2)}% 回本（成本 $${fmtNum(a.entry, 2)}/股）</div>
+          </div>
+          <div class="om-kpi risk">
+            <div class="om-kpi-lbl">最大承担风险</div>
+            <div class="om-kpi-val neg">${esc(a.maxLossLabel)}</div>
+            <div class="om-kpi-sub">${a.isBuy ? '权利金全亏即为上限' : (a.isCall ? '建议仅备兑或价差使用' : '跌至 $0 需按行权价接股')}</div>
+          </div>
+          <div class="om-kpi gain">
+            <div class="om-kpi-lbl">潜在收益 / 胜率估 / 时间损耗</div>
+            <div class="om-kpi-val pos">${esc(a.maxGainLabel)}</div>
+            <div class="om-kpi-sub">价内概率 ${a.itmProbPct != null ? `${fmtNum(a.itmProbPct, 1)}%` : '--'} · Theta ${a.dailyThetaUsd != null ? `${a.dailyThetaUsd >= 0 ? '+' : ''}$${fmtNum(a.dailyThetaUsd, 1)}/天` : '--'}</div>
+          </div>
+        </div>
+
+        <div class="om-chart-box" style="margin-top:0;">
+          <div class="om-chart-legend">
+            <span class="leg exp-line">到期盈亏曲线（实线）</span>
+            <span class="leg t0-line">当前理论盈亏 T+0（虚线）</span>
+            <span class="leg spot">现价</span>
+            <span class="leg mp">盈亏平衡点</span>
+            <span class="leg note">绿区盈利 · 红区亏损 · 顶部色带区分价内/价外</span>
+          </div>
+          ${renderPayoffSvg(c, a)}
+        </div>
+
+        <div class="om-micro-book">
+          <div class="om-micro-side">
+            <span class="c-call">买一挂单</span>
+            <strong>$${fmtNum(c.bid, 2)}</strong>
+            <span class="om-pill-cnt">${bs > 0 ? `${fmtInt(bs)} 张` : '待同步'}</span>
+          </div>
+          <div class="om-micro-bar-wrap">
+            <div class="om-ratio-bar thick"><span class="seg-bid" style="width:${bidPct.toFixed(1)}%"></span><span class="seg-ask" style="width:${(100 - bidPct).toFixed(1)}%"></span></div>
+            <div class="om-micro-meta">
+              <span>持有量 OI <strong>${fmtInt(c.open_interest)}</strong></span>
+              <span>当日成交 <strong>${fmtInt(c.volume)}</strong></span>
+              <span>价差 <strong>${spreadTxt}</strong></span>
+              <span>最新成交 <strong>$${fmtNum(c.last_price, 2)}</strong>${Number(c.last_size || 0) > 0 ? ` × ${fmtInt(c.last_size)}` : ''}</span>
+            </div>
+          </div>
+          <div class="om-micro-side right">
+            <span class="om-pill-cnt">${as > 0 ? `${fmtInt(as)} 张` : '待同步'}</span>
+            <strong>$${fmtNum(c.ask, 2)}</strong>
+            <span class="c-put">卖一挂单</span>
+          </div>
+        </div>
+      </div>
     `;
   }
 
@@ -401,12 +870,14 @@
     const syms = getOptionableSymbols();
     const exps = (ch && Array.isArray(ch.expirations)) ? ch.expirations : [];
     const contracts = (ch && Array.isArray(ch.contracts)) ? ch.contracts : [];
+    const spot = s && Number(s.spot) > 0 ? Number(s.spot) : 0;
 
     const filtered = contracts
       .filter((r) => {
         if (runtime.chainExp !== 'ALL' && r.expiration !== runtime.chainExp) return false;
         if (runtime.chainType !== 'all' && r.option_type !== runtime.chainType) return false;
         if (runtime.chainMinOi > 0 && Number(r.open_interest || 0) < runtime.chainMinOi) return false;
+        if (runtime.chainMoneyness !== 'all' && classifyMoneyness(r, spot).code.toLowerCase() !== runtime.chainMoneyness) return false;
         return true;
       })
       .sort((a, b) => (Number(b.volume || 0) + Number(b.open_interest || 0)) - (Number(a.volume || 0) + Number(a.open_interest || 0)))
@@ -422,6 +893,10 @@
       { l: 'Call / Put Wall', v: `${s.call_wall != null ? `$${s.call_wall}` : '--'} / ${s.put_wall != null ? `$${s.put_wall}` : '--'}`, sub: '最大持仓阻力/支撑' },
       { l: 'Net ΔOI (C-P)', v: s.net_delta_oi != null ? `${s.net_delta_oi > 0 ? '+' : ''}${fmtInt(s.net_delta_oi)}` : '--', sub: `异动 ${fmtInt(s.unusual_count)} 笔` },
     ] : [];
+
+    const m = runtime.strikeChartMetric;
+    const legL = m === 'book' ? '挂买单 Bid' : (m === 'vol' ? 'Call 成交量' : 'Call OI 持仓');
+    const legR = m === 'book' ? '挂卖单 Ask' : (m === 'vol' ? 'Put 成交量' : 'Put OI 持仓');
 
     return `
       <div class="om-card">
@@ -439,16 +914,26 @@
           <div class="om-kpi-grid four">
             ${kpis.map((k) => `<div class="om-kpi"><div class="om-kpi-lbl">${esc(k.l)}</div><div class="om-kpi-val">${esc(k.v)}</div><div class="om-kpi-sub">${esc(k.sub)}</div></div>`).join('')}
           </div>
+
+          ${renderOrderBookStrip(contracts)}
+
           <div class="om-chart-box">
             <div class="om-chart-legend">
-              <span class="leg call">Call OI</span>
-              <span class="leg put">Put OI</span>
+              <span class="leg call">${legL}</span>
+              <span class="leg put">${legR}</span>
               <span class="leg spot">现价 Spot</span>
-              <span class="leg mp">Max Pain</span>
-              <span class="leg note">展示 Spot ±25% 行权价分布</span>
+              <span class="leg mp">最大痛点 MP</span>
+              <div class="om-seg compact" style="margin-left:auto;">
+                <button type="button" class="${m === 'oi' ? 'active' : ''}" onclick="window.OptionsMonitorModule.setStrikeChartMetric('oi')">持仓量 OI</button>
+                <button type="button" class="${m === 'book' ? 'active' : ''}" onclick="window.OptionsMonitorModule.setStrikeChartMetric('book')">挂买 / 挂卖单</button>
+                <button type="button" class="${m === 'vol' ? 'active' : ''}" onclick="window.OptionsMonitorModule.setStrikeChartMetric('vol')">当日成交量</button>
+              </div>
             </div>
             ${renderStrikeChartSvg(ch, s)}
           </div>
+
+          ${renderPayoffInspector(contracts, s)}
+
           <div class="om-filter-row">
             <label>到期日
               <select class="om-select" onchange="window.OptionsMonitorModule.setChainExp(this.value)">
@@ -459,35 +944,52 @@
             <label>类型
               <select class="om-select" onchange="window.OptionsMonitorModule.setChainType(this.value)">
                 <option value="all" ${runtime.chainType === 'all' ? 'selected' : ''}>全部</option>
-                <option value="call" ${runtime.chainType === 'call' ? 'selected' : ''}>Call</option>
-                <option value="put" ${runtime.chainType === 'put' ? 'selected' : ''}>Put</option>
+                <option value="call" ${runtime.chainType === 'call' ? 'selected' : ''}>Call 看涨</option>
+                <option value="put" ${runtime.chainType === 'put' ? 'selected' : ''}>Put 看跌</option>
+              </select>
+            </label>
+            <label>状态
+              <select class="om-select" onchange="window.OptionsMonitorModule.setChainMoneyness(this.value)">
+                <option value="all" ${runtime.chainMoneyness === 'all' ? 'selected' : ''}>全部状态</option>
+                <option value="itm" ${runtime.chainMoneyness === 'itm' ? 'selected' : ''}>价内 ITM</option>
+                <option value="atm" ${runtime.chainMoneyness === 'atm' ? 'selected' : ''}>平值 ATM</option>
+                <option value="otm" ${runtime.chainMoneyness === 'otm' ? 'selected' : ''}>价外 OTM</option>
               </select>
             </label>
             <label>最小 OI
               <input class="om-input" type="number" min="0" step="100" value="${runtime.chainMinOi}" onchange="window.OptionsMonitorModule.setChainMinOi(this.value)" />
             </label>
-            <span class="om-muted">显示前 ${filtered.length} 条活跃合约</span>
+            <span class="om-muted">点击任意行可在上方查看盈亏平衡图与挂单详情（当前 ${filtered.length} 条）</span>
           </div>
           <div class="om-table-wrap">
             <table class="om-table">
-              <thead><tr><th>合约</th><th>到期</th><th>方向</th><th>行权价</th><th>买/卖</th><th>成交</th><th>OI</th><th>ΔOI</th><th>IV%</th><th>Delta</th><th>Gamma</th><th>Vol/OI</th></tr></thead>
+              <thead><tr><th>合约 & 状态</th><th>到期</th><th>方向</th><th>行权价</th><th>买价 × 挂买</th><th>卖价 × 挂卖</th><th>持有量 OI / ΔOI</th><th>成交</th><th>盈亏平衡</th><th>IV%</th><th>价内概率 |Δ|</th><th>Vol/OI</th></tr></thead>
               <tbody>
-                ${filtered.map((r) => `
-                  <tr>
-                    <td class="mono">${esc(r.contract_symbol)}</td>
-                    <td>${esc(r.expiration)}</td>
-                    <td><span class="om-cp ${r.option_type === 'call' ? 'call' : 'put'}">${esc(String(r.option_type || '').toUpperCase())}</span></td>
-                    <td>${fmtNum(r.strike, 2)}</td>
-                    <td>${fmtNum(r.bid, 2)} / ${fmtNum(r.ask, 2)}</td>
-                    <td>${fmtInt(r.volume)}</td>
-                    <td>${fmtInt(r.open_interest)}</td>
-                    <td class="${Number(r.delta_oi) > 0 ? 'pos' : (Number(r.delta_oi) < 0 ? 'neg' : '')}">${r.delta_oi == null ? '--' : (Number(r.delta_oi) > 0 ? '+' : '') + fmtInt(r.delta_oi)}</td>
-                    <td>${r.iv != null ? `${(Number(r.iv) * 100).toFixed(1)}%` : '--'}</td>
-                    <td>${fmtNum(r.delta, 3)}</td>
-                    <td>${fmtNum(r.gamma, 4)}</td>
-                    <td>${fmtNum(r.vol_oi_ratio, 2)}</td>
-                  </tr>
-                `).join('') || '<tr><td colspan="12" class="om-empty">筛选条件下无匹配合约</td></tr>'}
+                ${filtered.map((r) => {
+                  const mny = classifyMoneyness(r, spot);
+                  const entry = getOptionPrice(r, 'buy');
+                  const be = r.option_type === 'call' ? (Number(r.strike) + entry) : Math.max(0, Number(r.strike) - entry);
+                  const isSel = r.contract_symbol === runtime.selectedContract;
+                  const bs = Number(r.bid_size || 0);
+                  const as = Number(r.ask_size || 0);
+                  const prob = r.delta != null ? `${(Math.abs(Number(r.delta)) * 100).toFixed(0)}%` : '--';
+                  return `
+                    <tr class="clickable ${isSel ? 'selected-row' : ''}" onclick="window.OptionsMonitorModule.selectContract('${esc(r.contract_symbol)}')">
+                      <td class="mono">${esc(r.contract_symbol)} <span class="om-mny mini ${mny.cls}">${esc(mny.label.split(' ')[0])}</span></td>
+                      <td>${esc(r.expiration)}</td>
+                      <td><span class="om-cp ${r.option_type === 'call' ? 'call' : 'put'}">${esc(String(r.option_type || '').toUpperCase())}</span></td>
+                      <td>$${fmtNum(r.strike, 2)}</td>
+                      <td><span class="c-call">$${fmtNum(r.bid, 2)}</span>${bs > 0 ? ` <span class="om-muted">×${fmtInt(bs)}</span>` : ''}</td>
+                      <td><span class="c-put">$${fmtNum(r.ask, 2)}</span>${as > 0 ? ` <span class="om-muted">×${fmtInt(as)}</span>` : ''}</td>
+                      <td>${fmtInt(r.open_interest)}${r.delta_oi != null ? ` <span class="${Number(r.delta_oi) > 0 ? 'pos' : (Number(r.delta_oi) < 0 ? 'neg' : 'om-muted')}">(${Number(r.delta_oi) > 0 ? '+' : ''}${fmtInt(r.delta_oi)})</span>` : ''}</td>
+                      <td>${fmtInt(r.volume)}</td>
+                      <td>$${fmtNum(be, 2)}</td>
+                      <td>${r.iv != null ? `${(Number(r.iv) * 100).toFixed(1)}%` : '--'}</td>
+                      <td>${prob}</td>
+                      <td>${fmtNum(r.vol_oi_ratio, 2)}</td>
+                    </tr>
+                  `;
+                }).join('') || '<tr><td colspan="12" class="om-empty">筛选条件下无匹配合约</td></tr>'}
               </tbody>
             </table>
           </div>
@@ -610,10 +1112,15 @@
     renderPage,
     loadAll,
     selectOptionSymbol,
+    selectContract,
+    setPayoffSide,
+    setPayoffQty,
+    setStrikeChartMetric,
     toggleFlowDirectional,
     setFlowType,
     setChainExp,
     setChainType,
+    setChainMoneyness,
     setChainMinOi,
     exportPanelCsv,
   };
