@@ -3093,3 +3093,9 @@ input:checked + .sl-slider:before { transform: translateX(16px); background-colo
   font-size: 11px;
   color: rgba(255, 255, 255, 0.65);
 }
+.om-sub-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(224, 242, 254, 0.9);
+  margin: 4px 0 6px;
+}

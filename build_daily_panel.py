@@ -81,6 +81,14 @@ PANEL_SCHEMA = pa.schema(
         ("pit_net_margin_pct", pa.float64()),
         ("pit_debt_to_equity", pa.float64()),
         ("pit_days_since_filing", pa.int32()),
+        # FINRA Reg SHO daily short-sale volume factors (exact dt == date)
+        ("short_ratio_pct", pa.float64()),
+        ("short_exempt_ratio_pct", pa.float64()),
+        ("short_ratio_z20", pa.float64()),
+        # SEC Form 4 insider open-market trade signals (strictly filing_date <= date)
+        ("insider_net_usd_30d", pa.float64()),
+        ("insider_buy_cnt_90d", pa.int32()),
+        ("insider_sell_cnt_90d", pa.int32()),
     ]
 )
 
@@ -128,6 +136,8 @@ def build_symbol_rows(
     breadth_list: List[Tuple[str, Dict[str, Any]]],
     opt_by_dt: Dict[str, Dict[str, Any]],
     pit_filings: List[Dict[str, Any]],
+    short_by_dt: Optional[Dict[str, Dict[str, Any]]] = None,
+    insider_txs: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     n = len(bars)
     if n < 2:
@@ -155,6 +165,21 @@ def build_symbol_rows(
     sorted_filings = sorted(pit_filings, key=lambda f: (str(f.get("filed_date") or ""), str(f.get("period_end") or "")))
     filing_items = [(str(f.get("filed_date") or "")[:10], f) for f in sorted_filings if f.get("filed_date")]
     filing_ptr = -1
+
+    short_map = short_by_dt or {}
+    sorted_ins = sorted(insider_txs or [], key=lambda x: str(x.get("filing_date") or ""))
+    ins_hi = 0
+    ins_lo30 = 0
+    ins_lo90 = 0
+    ins_net30 = 0.0
+    ins_buy90 = 0
+    ins_sell90 = 0
+    ins_dates_ordinal = []
+    for x in sorted_ins:
+        try:
+            ins_dates_ordinal.append(date.fromisoformat(str(x.get("filing_date") or "")[:10]).toordinal())
+        except ValueError:
+            ins_dates_ordinal.append(-999999)
 
     fred_ptrs = {col: -1 for col in fred_by_col}
     breadth_ptr = -1
@@ -238,6 +263,34 @@ def build_symbol_rows(
             fd = str(pit_item.get("filed_date") or "")[:10]
             pit_days = _days_diff(fd, dt) if fd else None
 
+        # FINRA short ratio (exact date)
+        sh_item = short_map.get(dt)
+
+        # Causal rolling Form 4 insider window (strictly filing_date <= dt)
+        dt_ord = date.fromisoformat(dt).toordinal() if len(dt) == 10 else -1
+        if sorted_ins and dt_ord > 0:
+            while ins_hi < len(sorted_ins) and ins_dates_ordinal[ins_hi] <= dt_ord:
+                tx = sorted_ins[ins_hi]
+                val_signed = float(tx.get("value_usd") or 0.0) * (1.0 if tx.get("tx_code") == "P" else -1.0)
+                ins_net30 += val_signed
+                if tx.get("tx_code") == "P":
+                    ins_buy90 += 1
+                else:
+                    ins_sell90 += 1
+                ins_hi += 1
+            while ins_lo30 < ins_hi and (dt_ord - ins_dates_ordinal[ins_lo30]) > 30:
+                tx = sorted_ins[ins_lo30]
+                val_signed = float(tx.get("value_usd") or 0.0) * (1.0 if tx.get("tx_code") == "P" else -1.0)
+                ins_net30 -= val_signed
+                ins_lo30 += 1
+            while ins_lo90 < ins_hi and (dt_ord - ins_dates_ordinal[ins_lo90]) > 90:
+                tx = sorted_ins[ins_lo90]
+                if tx.get("tx_code") == "P":
+                    ins_buy90 -= 1
+                else:
+                    ins_sell90 -= 1
+                ins_lo90 += 1
+
         rows.append(
             {
                 "date": dt,
@@ -286,6 +339,12 @@ def build_symbol_rows(
                 "pit_net_margin_pct": pit_item.get("net_margin_pct") if pit_item else None,
                 "pit_debt_to_equity": pit_item.get("debt_to_equity") if pit_item else None,
                 "pit_days_since_filing": pit_days,
+                "short_ratio_pct": sh_item.get("short_ratio_pct") if sh_item else None,
+                "short_exempt_ratio_pct": sh_item.get("short_exempt_ratio_pct") if sh_item else None,
+                "short_ratio_z20": sh_item.get("short_ratio_z20") if sh_item else None,
+                "insider_net_usd_30d": round(ins_net30, 2) if sorted_ins else None,
+                "insider_buy_cnt_90d": int(ins_buy90) if sorted_ins else 0,
+                "insider_sell_cnt_90d": int(ins_sell90) if sorted_ins else 0,
             }
         )
     return rows
@@ -320,6 +379,17 @@ def build_panel(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, 
     for pr in pit_rows:
         pit_by_sym[str(pr.get("symbol") or "").upper()].append(pr)
 
+    # Load FINRA short volume & SEC Form 4 insider trades
+    short_rows, _ = client.get_parquet_rows("short_volume/finra_daily.parquet", use_cache=False)
+    short_by_sym_dt: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+    for sr in short_rows:
+        short_by_sym_dt[str(sr.get("symbol") or "").upper()][str(sr.get("date") or "")[:10]] = sr
+
+    ins_rows, _ = client.get_parquet_rows("fundamentals/insider_form4.parquet", use_cache=False)
+    ins_by_sym: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for ir in ins_rows:
+        ins_by_sym[str(ir.get("symbol") or "").upper()].append(ir)
+
     # SPY 20d return lookup
     spy_bars, _ = client.get_bars("SPY", tf="1d", local_data_dir=data_dir)
     spy_ret20: Dict[str, float] = {}
@@ -336,7 +406,10 @@ def build_panel(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, 
             continue
         opt_hist, _ = client.get_parquet_rows(f"options/summary/{sym}.parquet", use_cache=False)
         opt_by_dt = {str(r["dt"])[:10]: r for r in opt_hist if r.get("dt")}
-        sym_rows = build_symbol_rows(sym, bars, spy_ret20, fred_by_col, breadth_list, opt_by_dt, pit_by_sym.get(sym, []))
+        sym_rows = build_symbol_rows(
+            sym, bars, spy_ret20, fred_by_col, breadth_list, opt_by_dt, pit_by_sym.get(sym, []),
+            short_by_dt=short_by_sym_dt.get(sym), insider_txs=ins_by_sym.get(sym),
+        )
         all_panel.extend(sym_rows)
 
     all_panel.sort(key=lambda r: (r["date"], r["symbol"]))
@@ -346,7 +419,7 @@ def build_panel(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, 
 
     # Column non-null coverage stats
     non_null_pct: Dict[str, float] = {}
-    for col in ("alpha_vs_spy_20d", "vix", "t10y2y", "breadth_pct_ma50", "opt_iv_atm_30d", "pit_eps_diluted", "pit_rev_yoy_pct", "fwd_ret_4d"):
+    for col in ("alpha_vs_spy_20d", "vix", "t10y2y", "breadth_pct_ma50", "opt_iv_atm_30d", "pit_eps_diluted", "pit_rev_yoy_pct", "short_ratio_pct", "insider_net_usd_30d", "fwd_ret_4d"):
         cnt = sum(1 for r in all_panel if r.get(col) is not None)
         non_null_pct[col] = round(cnt / n_rows * 100.0, 2) if n_rows > 0 else 0.0
 

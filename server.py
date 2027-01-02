@@ -783,6 +783,60 @@ async def api_v1_features_panel(
     )
 
 
+@app.get("/api/v1/research/factor-ic")
+async def api_v1_research_factor_ic():
+    doc, src = r2.get_json("reports/factor_ic_report.json", os.path.join(DATA_DIR, "factor_ic_report.json"))
+    if not doc:
+        return _err("factor_ic_report.json not found yet", status_code=404)
+    return _ok(doc, source=src)
+
+
+@app.get("/api/v1/market/short-volume")
+async def api_v1_short_volume(
+    symbol: Optional[str] = Query(None),
+    limit: int = Query(120, ge=1, le=1000),
+):
+    summary, ssrc = r2.get_json("short_volume/latest_short.json")
+    if not symbol:
+        if not summary:
+            return _err("short_volume/latest_short.json not found yet", status_code=404)
+        return _ok(summary, source=ssrc)
+    sym = symbol.strip().upper()
+    rows, rsrc = r2.get_parquet_rows("short_volume/finra_daily.parquet")
+    filtered = [r for r in rows if str(r.get("symbol") or "").upper() == sym]
+    filtered.sort(key=lambda r: str(r.get("date") or ""))
+    if len(filtered) > limit:
+        filtered = filtered[-limit:]
+    latest = ((summary or {}).get("symbols") or {}).get(sym) if isinstance(summary, dict) else (filtered[-1] if filtered else None)
+    if not latest and not filtered:
+        return _err(f"No FINRA short volume data found for {sym}", status_code=404)
+    return _ok(
+        {"symbol": sym, "latest": latest, "count": len(filtered), "rows": filtered},
+        source="r2" if (ssrc == "r2" or rsrc == "r2") else "local",
+    )
+
+
+@app.get("/api/v1/fundamentals/insiders")
+async def api_v1_insiders(
+    symbol: Optional[str] = Query(None),
+    limit: int = Query(60, ge=1, le=500),
+):
+    summary, ssrc = r2.get_json("fundamentals/latest_insiders.json")
+    if not symbol:
+        if not summary:
+            return _err("fundamentals/latest_insiders.json not found yet", status_code=404)
+        return _ok(summary, source=ssrc)
+    sym = symbol.strip().upper()
+    rows, rsrc = r2.get_parquet_rows("fundamentals/insider_form4.parquet")
+    filtered = [r for r in rows if str(r.get("symbol") or "").upper() == sym]
+    filtered.sort(key=lambda r: (str(r.get("filing_date") or ""), str(r.get("transaction_date") or "")), reverse=True)
+    latest = ((summary or {}).get("symbols") or {}).get(sym) if isinstance(summary, dict) else None
+    return _ok(
+        {"symbol": sym, "latest": latest, "count": len(filtered), "trades": filtered[:limit]},
+        source="r2" if (ssrc == "r2" or rsrc == "r2") else "local",
+    )
+
+
 @app.get("/api/v1/data/quality")
 async def api_v1_data_quality():
     doc, src = r2.get_json("reports/data_quality.json", os.path.join(DATA_DIR, "data_quality.json"))

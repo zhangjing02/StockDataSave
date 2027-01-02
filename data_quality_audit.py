@@ -208,6 +208,18 @@ def audit_lake(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, A
     panel_max = str((panel_doc or {}).get("date_max") or "") if isinstance(panel_doc, dict) else ""
     panel_gen = str((panel_doc or {}).get("generated_at") or "") if isinstance(panel_doc, dict) else ""
 
+    short_doc, _ = client.get_json("short_volume/latest_short.json")
+    short_info = {
+        "symbols": int((short_doc or {}).get("symbols_count") or 0) if isinstance(short_doc, dict) else 0,
+        "total_rows": int((short_doc or {}).get("total_rows") or 0) if isinstance(short_doc, dict) else 0,
+        "latest_date": str((short_doc or {}).get("latest_date") or "") if isinstance(short_doc, dict) else "",
+    }
+    ins_doc, _ = client.get_json("fundamentals/latest_insiders.json")
+    ins_info = {
+        "symbols": int((ins_doc or {}).get("symbols_count") or 0) if isinstance(ins_doc, dict) else 0,
+        "total_rows": int((ins_doc or {}).get("total_rows") or 0) if isinstance(ins_doc, dict) else 0,
+    }
+
     # Weighted health score (0..100)
     bar_score = (bars_ok / max(len(target_syms), 1)) * 55.0
     tf_score = (sum(tf_coverage.values()) / max(len(target_syms) * 5, 1)) * 15.0
@@ -258,6 +270,8 @@ def audit_lake(base_dir: str = SCRIPT_DIR, dry_run: bool = False) -> Dict[str, A
             "parquet_mb": panel_mb,
             "generated_at": panel_gen,
         },
+        "short_volume": short_info,
+        "insiders": ins_info,
         "issue_count": len(issues),
         "issues": issues[:80],
     }

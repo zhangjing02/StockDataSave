@@ -17,6 +17,9 @@
     optFlow: [],
     pitData: null,
     panelMeta: null,
+    factorIc: null,
+    shortData: null,
+    insiderData: null,
     chainExp: 'ALL',
     chainType: 'all',
     chainMoneyness: 'all',
@@ -317,6 +320,7 @@
         apiGet('/api/v1/data/quality').then((d) => { if (d) runtime.quality = d; }),
         apiGet('/api/v1/macro/series?ids=VIXCLS,DGS10,DGS2,T10Y2Y,BAMLH0A0HYM2,DTWEXBGS&start=2026-01-01&include_breadth=true').then((d) => { if (d) runtime.macro = d; }),
         apiGet('/api/v1/options/summary').then((d) => { if (d) runtime.optOverview = d; }),
+        apiGet('/api/v1/research/factor-ic').then((d) => { if (d) runtime.factorIc = d; }),
         loadFlowOnly(),
       );
       runtime.lastOverviewTs = now;
@@ -346,16 +350,20 @@
     if (!sym) return;
     const seq = typeof reqSeq === 'number' ? reqSeq : ++runtime.detailReqSeq;
     runtime.lastLoadedSym = sym;
-    const [sumRes, chainRes, pitRes, panelRes] = await Promise.all([
+    const [sumRes, chainRes, pitRes, panelRes, shortRes, insRes] = await Promise.all([
       apiGet(`/api/v1/options/summary?symbol=${encodeURIComponent(sym)}`),
       apiGet(`/api/v1/options/chain?symbol=${encodeURIComponent(sym)}&limit=1500`),
       apiGet(`/api/v1/fundamentals/pit?symbol=${encodeURIComponent(sym)}`),
       apiGet(`/api/v1/features/panel?symbol=${encodeURIComponent(sym)}&start=2025-01-01&limit=10`),
+      apiGet(`/api/v1/market/short-volume?symbol=${encodeURIComponent(sym)}&limit=30`),
+      apiGet(`/api/v1/fundamentals/insiders?symbol=${encodeURIComponent(sym)}&limit=20`),
     ]);
     if (seq !== runtime.detailReqSeq) return;
     runtime.optSummary = sumRes ? sumRes.latest : ((runtime.optOverview && runtime.optOverview.symbols) ? runtime.optOverview.symbols[sym] : null);
     runtime.optChain = chainRes || null;
     runtime.pitData = pitRes || null;
+    runtime.shortData = shortRes || null;
+    runtime.insiderData = insRes || null;
     if (panelRes && panelRes.meta) runtime.panelMeta = panelRes.meta;
     const spot = runtime.optSummary ? runtime.optSummary.spot : 0;
     const cList = (runtime.optChain && Array.isArray(runtime.optChain.contracts)) ? runtime.optChain.contracts : [];
@@ -1096,6 +1104,118 @@
     `;
   }
 
+  function renderResearchIcSection() {
+    const ic = runtime.factorIc;
+    const sh = runtime.shortData && runtime.shortData.latest;
+    const ins = runtime.insiderData;
+    const insLat = ins && ins.latest;
+    const trades = (ins && Array.isArray(ins.trades)) ? ins.trades.slice(0, 8) : [];
+    const factors = (ic && Array.isArray(ic.factors)) ? ic.factors.slice(0, 12) : [];
+    const res = (ic && Array.isArray(ic.resonance)) ? ic.resonance : [];
+
+    return `
+      <div class="om-card">
+        <div class="om-card-head">
+          <div class="om-card-title"><i class="fas fa-flask"></i> 3年因子回归 IC 检验 · FINRA 卖空与 Form 4 高管交易 · ${esc(runtime.symbol)}</div>
+          <div class="om-badges">
+            ${ic ? `<span class="om-tag good">${esc(ic.window_start)} ~ ${esc(ic.window_end)} · ${ic.trading_days} 交易日 · ${fmtInt(ic.total_panel_rows)} 样本</span>` : '<span class="om-tag">待同步</span>'}
+          </div>
+        </div>
+        <div class="om-kpi-grid four" style="margin-bottom:10px;">
+          <div class="om-kpi">
+            <div class="om-kpi-lbl">FINRA 卖空成交比</div>
+            <div class="om-kpi-val">${sh && sh.short_ratio_pct != null ? `${fmtNum(sh.short_ratio_pct, 1)}%` : '--'}</div>
+            <div class="om-kpi-sub">${sh ? `${esc(sh.date)} · 20日 Z分 ${sh.short_ratio_z20 != null ? (sh.short_ratio_z20 >= 0 ? '+' : '') + fmtNum(sh.short_ratio_z20, 2) : '--'}` : '待同步 FINRA'}</div>
+          </div>
+          <div class="om-kpi">
+            <div class="om-kpi-lbl">豁免卖空比 (Short Exempt)</div>
+            <div class="om-kpi-val">${sh && sh.short_exempt_ratio_pct != null ? `${fmtNum(sh.short_exempt_ratio_pct, 2)}%` : '--'}</div>
+            <div class="om-kpi-sub">放量往往对应逼空或做市商承接</div>
+          </div>
+          <div class="om-kpi">
+            <div class="om-kpi-lbl">Form 4 高管近90日净额</div>
+            <div class="om-kpi-val ${insLat && Number(insLat.net_usd_90d) > 0 ? 'pos' : (insLat && Number(insLat.net_usd_90d) < 0 ? 'neg' : '')}">${insLat ? fmtCompactUsd(insLat.net_usd_90d) : '--'}</div>
+            <div class="om-kpi-sub">${insLat ? `买入 ${insLat.buy_cnt_90d} 笔 / 卖出 ${insLat.sell_cnt_90d} 笔${insLat.cluster_buy_90d ? ' · 集群买入' : ''}` : '仅统计公开市场 P/S 交易'}</div>
+          </div>
+          <div class="om-kpi">
+            <div class="om-kpi-lbl">全市场3年 4日基线均值</div>
+            <div class="om-kpi-val">${ic && ic.baseline_4d_pct != null ? `${ic.baseline_4d_pct >= 0 ? '+' : ''}${fmtNum(ic.baseline_4d_pct, 2)}%` : '--'}</div>
+            <div class="om-kpi-sub">统计显著阈值 |t| ≥ 2.0</div>
+          </div>
+        </div>
+
+        ${factors.length ? `
+          <div class="om-sub-title">横截面 Spearman Rank IC 排行（按 4日 |t| 排序）</div>
+          <div class="om-table-wrap" style="margin-bottom:12px;">
+            <table class="om-table">
+              <thead><tr><th>因子</th><th>分类</th><th>4日 IC</th><th>4日 t值</th><th>4日 Q5−Q1</th><th>20日 IC</th><th>20日 t值</th><th>显著性</th></tr></thead>
+              <tbody>
+                ${factors.map((f) => `
+                  <tr>
+                    <td><strong>${esc(f.label)}</strong> <span class="om-muted mono">${esc(f.factor)}</span></td>
+                    <td>${esc(f.category)}</td>
+                    <td class="${Number(f.h4.mean_ic) > 0 ? 'pos' : (Number(f.h4.mean_ic) < 0 ? 'neg' : '')}">${fmtNum(f.h4.mean_ic, 4)}</td>
+                    <td>${fmtNum(f.h4.t_stat, 2)}</td>
+                    <td class="${Number(f.h4.q5_q1_pct) > 0 ? 'pos' : (Number(f.h4.q5_q1_pct) < 0 ? 'neg' : '')}">${f.h4.q5_q1_pct != null ? `${f.h4.q5_q1_pct >= 0 ? '+' : ''}${fmtNum(f.h4.q5_q1_pct, 2)}%` : '--'}</td>
+                    <td class="${Number(f.h20.mean_ic) > 0 ? 'pos' : (Number(f.h20.mean_ic) < 0 ? 'neg' : '')}">${fmtNum(f.h20.mean_ic, 4)}</td>
+                    <td>${fmtNum(f.h20.t_stat, 2)}</td>
+                    <td>${f.significant ? '<span class="om-tag good">显著</span>' : '<span class="om-muted">一般</span>'}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+
+        ${res.length ? `
+          <div class="om-sub-title">长下影 + 卖空 / 宏观 / 基本面 共振回测（3年样本）</div>
+          <div class="om-table-wrap" style="margin-bottom:12px;">
+            <table class="om-table">
+              <thead><tr><th>条件组合</th><th>样本数</th><th>4日胜率</th><th>4日均值</th><th>相对基线超额</th><th>t值</th><th>20日胜率</th><th>20日均值</th></tr></thead>
+              <tbody>
+                ${res.map((b) => `
+                  <tr>
+                    <td><strong>${esc(b.label)}</strong></td>
+                    <td>${fmtInt(b.n)}</td>
+                    <td>${b.win_4d_pct != null ? `${fmtNum(b.win_4d_pct, 1)}%` : '--'}</td>
+                    <td class="${Number(b.mean_4d_pct) > 0 ? 'pos' : (Number(b.mean_4d_pct) < 0 ? 'neg' : '')}">${b.mean_4d_pct != null ? `${b.mean_4d_pct >= 0 ? '+' : ''}${fmtNum(b.mean_4d_pct, 2)}%` : '--'}</td>
+                    <td class="${Number(b.edge_4d_pct) > 0 ? 'pos' : (Number(b.edge_4d_pct) < 0 ? 'neg' : '')}">${b.edge_4d_pct != null ? `${b.edge_4d_pct >= 0 ? '+' : ''}${fmtNum(b.edge_4d_pct, 2)}%` : '--'}</td>
+                    <td>${fmtNum(b.t_stat_4d, 2)}</td>
+                    <td>${b.win_20d_pct != null ? `${fmtNum(b.win_20d_pct, 1)}%` : '--'}</td>
+                    <td class="${Number(b.mean_20d_pct) > 0 ? 'pos' : (Number(b.mean_20d_pct) < 0 ? 'neg' : '')}">${b.mean_20d_pct != null ? `${b.mean_20d_pct >= 0 ? '+' : ''}${fmtNum(b.mean_20d_pct, 2)}%` : '--'}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+
+        ${trades.length ? `
+          <div class="om-sub-title">${esc(runtime.symbol)} 近期 Form 4 公开市场高管买卖</div>
+          <div class="om-table-wrap">
+            <table class="om-table">
+              <thead><tr><th>公告日</th><th>交易日</th><th>方向</th><th>姓名</th><th>职务</th><th>股数</th><th>均价</th><th>金额</th></tr></thead>
+              <tbody>
+                ${trades.map((t) => `
+                  <tr>
+                    <td class="mono">${esc(t.filing_date)}</td>
+                    <td>${esc(t.transaction_date)}</td>
+                    <td><span class="om-cp ${t.tx_code === 'P' ? 'call' : 'put'}">${t.tx_code === 'P' ? '买入 P' : '卖出 S'}</span></td>
+                    <td>${esc(t.owner_name)}</td>
+                    <td>${esc(t.owner_title || (t.is_director ? 'Director' : 'Insider'))}</td>
+                    <td>${fmtInt(t.shares)}</td>
+                    <td>$${fmtNum(t.price, 2)}</td>
+                    <td class="${t.tx_code === 'P' ? 'pos' : 'neg'}">${fmtUnsignedUsd(t.value_usd)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
   function renderPage() {
     const host = typeof document !== 'undefined' ? document.getElementById('tabOptions') : null;
     if (!host) return;
@@ -1107,6 +1227,7 @@
         </div>
         ${renderQualityMacroSection()}
         ${renderOptionsStructureSection()}
+        ${renderResearchIcSection()}
         ${renderFlowSection()}
         ${renderFundamentalsAndPanelSection()}
       </div>

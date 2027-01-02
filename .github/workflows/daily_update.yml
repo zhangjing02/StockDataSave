@@ -94,6 +94,7 @@ jobs:
         run: |
           if [ -n "${R2_ACCESS_KEY_ID:-}" ]; then
             python macro_fetcher.py
+            python finra_short_fetcher.py --days 10
             python options_fetcher.py --mode eod
             python build_daily_panel.py
             python data_quality_audit.py
