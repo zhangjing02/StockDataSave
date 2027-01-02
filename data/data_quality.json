@@ -1,0 +1,163 @@
+{
+  "generated_at": "2027-01-02T02:42:19Z",
+  "status": "degraded",
+  "health_score": 69.8,
+  "bars": {
+    "total_symbols": 89,
+    "fresh_1d_symbols": 89,
+    "asset_latest_dates": {
+      "us": "2026-12-31",
+      "cn": "2026-12-31",
+      "crypto": "2027-01-02"
+    },
+    "tf_coverage": {
+      "1d": 89,
+      "1wk": 89,
+      "1mo": 89,
+      "5m": 89,
+      "1m": 89
+    },
+    "ohlc_violations_total": 0,
+    "extreme_jumps_total": 39
+  },
+  "macro": {
+    "series_count": 0,
+    "expected_series": 12,
+    "latest_date": "",
+    "stale_series": []
+  },
+  "options": {
+    "covered_symbols": 64,
+    "target_symbols": 65,
+    "total_contracts": 89296,
+    "avg_greeks_coverage_pct": 83.2,
+    "latest_dt": "2027-01-01",
+    "snapshot_mode": "eod"
+  },
+  "fundamentals": {
+    "covered_symbols": 52,
+    "target_symbols": 54,
+    "total_rows": 4521,
+    "corporate_actions_count": 577,
+    "generated_at": "2027-01-01T16:56:10Z"
+  },
+  "panel": {
+    "rows": 79027,
+    "symbols": 65,
+    "date_min": "2022-01-03",
+    "date_max": "2026-12-31",
+    "parquet_mb": 8.75,
+    "generated_at": "2027-01-02T02:41:48Z"
+  },
+  "issue_count": 18,
+  "issues": [
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "ARM",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "XPEV",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "PDD",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "BILI",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "NBIS",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "OKLO",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "BZFD",
+      "message": "4 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "BYND",
+      "message": "3 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "DOYU",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "ZH",
+      "message": "2 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "FFAI",
+      "message": "17 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "SOXS",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "UVXY",
+      "message": "2 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "XRP-USD",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "ADA-USD",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "warn",
+      "domain": "bars",
+      "symbol": "SHIB-USD",
+      "message": "1 price jumps >45% (check split adjustment)"
+    },
+    {
+      "severity": "error",
+      "domain": "macro",
+      "symbol": "FRED",
+      "message": "Macro series 0/12 present"
+    },
+    {
+      "severity": "warn",
+      "domain": "options",
+      "symbol": "OPTIONS",
+      "message": "Options coverage 64/65 symbols"
+    }
+  ]
+}

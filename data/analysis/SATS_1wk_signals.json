@@ -1,0 +1,18 @@
+{
+  "symbol": "SATS",
+  "interval": "1wk",
+  "last_update": "2026-12-28 00:00:00",
+  "generated_at": "2027-01-02 02:17:22",
+  "fractals": [
+    {
+      "dt": "2026-12-14 00:00:00",
+      "mark": "底分型",
+      "high": 75.06,
+      "low": 61.26
+    }
+  ],
+  "bi": [],
+  "segments": [],
+  "zhongshu": [],
+  "markers": []
+}

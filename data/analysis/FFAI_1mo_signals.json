@@ -1,0 +1,60 @@
+{
+  "symbol": "FFAI",
+  "interval": "1mo",
+  "last_update": "2026-12-01 00:00:00",
+  "generated_at": "2027-01-02 02:20:47",
+  "fractals": [
+    {
+      "dt": "2025-07-01 00:00:00",
+      "mark": "顶分型",
+      "high": 43320.0,
+      "low": 24000.0
+    },
+    {
+      "dt": "2025-11-01 00:00:00",
+      "mark": "底分型",
+      "high": 15720.0,
+      "low": 11304.0
+    },
+    {
+      "dt": "2026-01-01 00:00:00",
+      "mark": "顶分型",
+      "high": 15960.0,
+      "low": 12000.0
+    }
+  ],
+  "bi": [
+    {
+      "start_dt": "2025-04-01 00:00:00",
+      "end_dt": "2025-07-01 00:00:00",
+      "direction": "up",
+      "start_v": 9972.0,
+      "end_v": 43320.0,
+      "high": 43320.0,
+      "low": 9972.0
+    }
+  ],
+  "segments": [],
+  "zhongshu": [
+    {
+      "start_dt": "",
+      "end_dt": "Running",
+      "zg": 43320.0,
+      "zd": 9972.0,
+      "gg": 43320.0,
+      "dd": 9972.0
+    }
+  ],
+  "markers": [
+    {
+      "time": "2025-12-01 00:00:00",
+      "peak_time": "2025-07-01 00:00:00",
+      "position": "aboveBar",
+      "color": "#FF5E5E",
+      "shape": "arrowDown",
+      "text": "S *",
+      "type": "Sell1_Confirmed",
+      "size": 2
+    }
+  ]
+}

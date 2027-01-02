@@ -1,31 +1,31 @@
 {
   "AMZN": {
-    "floatShares": 9754500547,
-    "totalShares": 10734920870,
+    "floatShares": 9838658282,
+    "totalShares": 10813138306,
     "shortName": "Amazon.com, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "ARKK": {
     "floatShares": null,
     "totalShares": null,
     "shortName": "ARK Innovation ETF",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "SMH": {
     "floatShares": null,
-    "totalShares": 11670900,
+    "totalShares": null,
     "shortName": "VanEck Semiconductor ETF",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "UVXY": {
     "floatShares": null,
     "totalShares": null,
     "shortName": "ProShares Ultra VIX Short Term ",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "AVAX-USD": {
     "floatShares": null,
@@ -40,85 +40,85 @@
     "type": "crypto"
   },
   "XPEV": {
-    "floatShares": 1415892573,
-    "totalShares": 781096561,
+    "floatShares": 711645584,
+    "totalShares": 784373141,
     "shortName": "XPeng Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "COIN": {
-    "floatShares": 219964053,
-    "totalShares": 223041278,
+    "floatShares": 220751795,
+    "totalShares": 223729527,
     "shortName": "Coinbase Global, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "ARM": {
-    "floatShares": 136551960,
-    "totalShares": 1061998569,
+    "floatShares": 144514200,
+    "totalShares": 1070000000,
     "shortName": "Arm Holdings plc",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "TSM": {
-    "floatShares": 24181300654,
-    "totalShares": 5186504904,
+    "floatShares": 37842996515,
+    "totalShares": 5186472994,
     "shortName": "Taiwan Semiconductor Manufactur",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "BA": {
-    "floatShares": 753501271,
-    "totalShares": 785844140,
+    "floatShares": 791427680,
+    "totalShares": 792449940,
     "shortName": "Boeing Company (The)",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "IWM": {
     "floatShares": null,
     "totalShares": 281049984,
-    "shortName": "iShares Russell 2000 ETF",
+    "shortName": "iShares Russell 2000 Index Fund",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "DAL": {
-    "floatShares": 644997924,
-    "totalShares": 653130708,
+    "floatShares": 650236655,
+    "totalShares": 657912380,
     "shortName": "Delta Air Lines, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "META": {
-    "floatShares": 2183917005,
-    "totalShares": 2187177748,
+    "floatShares": 2211225371,
+    "totalShares": 2214472367,
     "shortName": "Meta Platforms, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "QCOM": {
-    "floatShares": 1064705950,
-    "totalShares": 1067000000,
+    "floatShares": 1068074000,
+    "totalShares": 1070000000,
     "shortName": "QUALCOMM Incorporated",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "ETH-USD": {
     "floatShares": null,
     "type": "crypto"
   },
   "MSFT": {
-    "floatShares": 7414861914,
-    "totalShares": 7425629076,
+    "floatShares": 7415500832,
+    "totalShares": 7426194552,
     "shortName": "Microsoft Corporation",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "AMD": {
-    "floatShares": 1621476192,
-    "totalShares": 1630338779,
+    "floatShares": 1631739207,
+    "totalShares": 1655065573,
     "shortName": "Advanced Micro Devices, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "BTC-USD": {
     "floatShares": null,
@@ -133,211 +133,468 @@
     "type": "crypto"
   },
   "PDD": {
-    "floatShares": 3061684568,
-    "totalShares": 1419646462,
+    "floatShares": 754483613,
+    "totalShares": 1423396462,
     "shortName": "PDD Holdings Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "ADA-USD": {
     "floatShares": null,
     "type": "crypto"
   },
   "NVDA": {
-    "floatShares": 23322168000,
-    "totalShares": 24300000000,
+    "floatShares": 23084640000,
+    "totalShares": 24000000000,
     "shortName": "NVIDIA Corporation",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "SOXS": {
     "floatShares": null,
     "totalShares": null,
     "shortName": "Direxion Daily Semiconductor Be",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "DIS": {
-    "floatShares": 1768773995,
-    "totalShares": 1771519851,
+    "floatShares": 1705160178,
+    "totalShares": 1708029668,
     "shortName": "Walt Disney Company (The)",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "AAPL": {
-    "floatShares": 14656182062,
-    "totalShares": 14681140000,
+    "floatShares": 14507913256,
+    "totalShares": 14532182000,
     "shortName": "Apple Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "SMCI": {
-    "floatShares": 499581143,
-    "totalShares": 600481952,
+    "floatShares": 560310301,
+    "totalShares": 659227367,
     "shortName": "Super Micro Computer, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "ADBE": {
-    "floatShares": 402890392,
-    "totalShares": 404200000,
+    "floatShares": 386001540,
+    "totalShares": 389200000,
     "shortName": "Adobe Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "RIVN": {
-    "floatShares": 821076074,
-    "totalShares": 1237077289,
+    "floatShares": 953022268,
+    "totalShares": 1479891898,
     "shortName": "Rivian Automotive, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "BILI": {
-    "floatShares": 290583625,
-    "totalShares": 327857007,
+    "floatShares": 292432790,
+    "totalShares": 319197139,
     "shortName": "Bilibili Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "PLTR": {
-    "floatShares": 2209310438,
-    "totalShares": 2291470751,
+    "floatShares": 2115032788,
+    "totalShares": 2306705341,
     "shortName": "Palantir Technologies Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "NFLX": {
-    "floatShares": 4192944788,
-    "totalShares": 4237323340,
+    "floatShares": 4077458432,
+    "totalShares": 4106325903,
     "shortName": "Netflix, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "KWEB": {
     "floatShares": null,
     "totalShares": null,
     "shortName": "KraneShares CSI China Internet ",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "BABA": {
-    "floatShares": 17577582880,
-    "totalShares": 2387412815,
+    "floatShares": 2275921730,
+    "totalShares": 2489520139,
     "shortName": "Alibaba Group Holding Limited",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "INTC": {
-    "floatShares": 4986009000,
-    "totalShares": 5021010228,
+    "floatShares": 4872526250,
+    "totalShares": 5315000000,
     "shortName": "Intel Corporation",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "SPY": {
     "floatShares": null,
     "totalShares": 917782016,
     "shortName": "State Street SPDR S&P 500 ETF T",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "AVGO": {
-    "floatShares": 405883050,
-    "totalShares": 4734668184,
+    "floatShares": 4726233709,
+    "totalShares": 4783976303,
     "shortName": "Broadcom Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "DOT-USD": {
     "floatShares": null,
     "type": "crypto"
   },
   "FCX": {
-    "floatShares": 1429282625,
-    "totalShares": 1437201606,
+    "floatShares": 1424805386,
+    "totalShares": 1434936034,
     "shortName": "Freeport-McMoRan, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "TSLA": {
-    "floatShares": 2812710442,
-    "totalShares": 3752431984,
+    "floatShares": 3246123408,
+    "totalShares": 3952757946,
     "shortName": "Tesla, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "RKLB": {
-    "floatShares": 524160710,
-    "totalShares": 569407668,
+    "floatShares": 590554023,
+    "totalShares": 632020915,
     "shortName": "Rocket Lab Corporation",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "GOOG": {
-    "floatShares": 10833589320,
-    "totalShares": 5438000000,
+    "floatShares": 10952232840,
+    "totalShares": 5579000000,
     "shortName": "Alphabet Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "QQQ": {
     "floatShares": null,
     "totalShares": 393100000,
     "shortName": "Invesco QQQ Trust, Series 1",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "XRP-USD": {
     "floatShares": null,
     "type": "crypto"
   },
   "OXY": {
-    "floatShares": 982410353,
-    "totalShares": 991695181,
+    "floatShares": 995835172,
+    "totalShares": 999894745,
     "shortName": "Occidental Petroleum Corporatio",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "NVO": {
-    "floatShares": 3187325680,
-    "totalShares": 3364890209,
+    "floatShares": 3153888945,
+    "totalShares": 3326544869,
     "shortName": "Novo Nordisk A/S",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "ASML": {
-    "floatShares": 385294331,
-    "totalShares": 385417665,
+    "floatShares": 21275671333,
+    "totalShares": 385417742,
     "shortName": "ASML Holding N.V. - New York Re",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "MU": {
-    "floatShares": 1123505048,
-    "totalShares": 1127734051,
+    "floatShares": 1126901301,
+    "totalShares": 1130655076,
     "shortName": "Micron Technology, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "IBKR": {
-    "floatShares": 433056630,
-    "totalShares": 445616477,
+    "floatShares": 439261478,
+    "totalShares": 453103399,
     "shortName": "Interactive Brokers Group, Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "NIO": {
-    "floatShares": 1876399200,
-    "totalShares": 2370675188,
+    "floatShares": 1902178596,
+    "totalShares": 2357167022,
     "shortName": "NIO Inc.",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
   },
   "ORCL": {
-    "floatShares": 1708975294,
-    "totalShares": 2876046000,
+    "floatShares": 1974774952,
+    "totalShares": 3139447000,
     "shortName": "Oracle Corporation",
     "type": "stock",
-    "last_update": "2026-04-01"
+    "last_update": "2027-01-01"
+  },
+  "NBIS": {
+    "floatShares": 249883829,
+    "totalShares": 259597352,
+    "shortName": "Nebius Group N.V.",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "CRWV": {
+    "floatShares": 339436897,
+    "totalShares": 472847732,
+    "shortName": "CoreWeave, Inc.",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "SATS": {
+    "floatShares": 117142074,
+    "totalShares": null,
+    "shortName": "Strive, Inc. - 15.00% Series A ",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "SMR": {
+    "floatShares": 403703528,
+    "totalShares": 410568229,
+    "shortName": "NuScale Power Corporation",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "OKLO": {
+    "floatShares": 173438640,
+    "totalShares": 195289593,
+    "shortName": "Oklo Inc.",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "HBM": {
+    "floatShares": 427228676,
+    "totalShares": 444150822,
+    "shortName": "Hudbay Minerals Inc.",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "SCCO": {
+    "floatShares": 94007323,
+    "totalShares": 853293305,
+    "shortName": "Southern Copper Corporation",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "BZFD": {
+    "floatShares": 31138778,
+    "totalShares": 104294645,
+    "shortName": "BuzzFeed, Inc.",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "BYND": {
+    "floatShares": 18099658,
+    "totalShares": 18755734,
+    "shortName": "Beyond Meat, Inc.",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "LULU": {
+    "floatShares": 98926963,
+    "totalShares": 102801615,
+    "shortName": "lululemon athletica inc.",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "DPZ": {
+    "floatShares": 30446616,
+    "totalShares": 32896056,
+    "shortName": "Domino's Pizza Inc",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "LLY": {
+    "floatShares": 888473631,
+    "totalShares": 890745031,
+    "shortName": "Eli Lilly and Company",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "LEGN": {
+    "floatShares": 88527459,
+    "totalShares": 193969017,
+    "shortName": "Legend Biotech Corporation",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "HUYA": {
+    "floatShares": 72871854,
+    "totalShares": 71857175,
+    "shortName": "HUYA Inc.",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "DOYU": {
+    "floatShares": 12666972,
+    "totalShares": 30178859,
+    "shortName": "DouYu International Holdings Li",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "TAL": {
+    "floatShares": 359917038,
+    "totalShares": 407225695,
+    "shortName": "TAL Education Group",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "ZH": {
+    "floatShares": 28124539,
+    "totalShares": 77863347,
+    "shortName": "Zhihu Inc.",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "LI": {
+    "floatShares": 520399530,
+    "totalShares": 804674894,
+    "shortName": "Li Auto Inc.",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "FFAI": {
+    "floatShares": 128603,
+    "totalShares": 159647,
+    "shortName": "Faraday Future Intelligent Elec",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "IGV": {
+    "floatShares": null,
+    "totalShares": 12500000,
+    "shortName": "iShares Expanded Tech-Software ",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "ARKG": {
+    "floatShares": null,
+    "totalShares": null,
+    "shortName": "ARK Genomic Revolution ETF",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "ARKQ": {
+    "floatShares": null,
+    "totalShares": null,
+    "shortName": "ARK Autonomous Technology & Rob",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "600570.SS": {
+    "floatShares": 1896621108,
+    "totalShares": 1896621108,
+    "shortName": "\u6052\u751f\u7535\u5b50",
+    "type": "cn_stock",
+    "currency": "CNY",
+    "last_update": "2027-01-02"
+  },
+  "600111.SS": {
+    "floatShares": 3615053468,
+    "totalShares": 3615053468,
+    "shortName": "\u5317\u65b9\u7a00\u571f",
+    "type": "cn_stock",
+    "currency": "CNY",
+    "last_update": "2027-01-02"
+  },
+  "515230.SS": {
+    "floatShares": 8022824536,
+    "totalShares": 8022824536,
+    "shortName": "\u8f6f\u4ef6ETF\u56fd\u6cf0",
+    "type": "cn_etf",
+    "currency": "CNY",
+    "last_update": "2027-01-02"
+  },
+  "516780.SS": {
+    "floatShares": 2372262773,
+    "totalShares": 2372262773,
+    "shortName": "\u7a00\u571fETF\u534e\u6cf0\u67cf\u745e",
+    "type": "cn_etf",
+    "currency": "CNY",
+    "last_update": "2027-01-02"
+  },
+  "000300.SS": {
+    "floatShares": 12341939133,
+    "totalShares": 13224691404,
+    "shortName": "\u6caa\u6df1300",
+    "type": "cn_etf",
+    "currency": "CNY",
+    "last_update": "2027-01-02"
+  },
+  "XLK": {
+    "floatShares": null,
+    "totalShares": 272056000,
+    "shortName": "State Street Technology Select ",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "XLC": {
+    "floatShares": null,
+    "totalShares": null,
+    "shortName": "State Street Communication Serv",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "XLY": {
+    "floatShares": null,
+    "totalShares": 120253000,
+    "shortName": "State Street Consumer Discretio",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "XLI": {
+    "floatShares": null,
+    "totalShares": 136626000,
+    "shortName": "State Street Industrial Select ",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "XLE": {
+    "floatShares": null,
+    "totalShares": 186424000,
+    "shortName": "State Street Energy Select Sect",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "XLV": {
+    "floatShares": null,
+    "totalShares": 197415008,
+    "shortName": "State Street Health Care Select",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "XLB": {
+    "floatShares": null,
+    "totalShares": 71923696,
+    "shortName": "State Street Materials Select S",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "XLF": {
+    "floatShares": null,
+    "totalShares": 883444992,
+    "shortName": "State Street Financial Select S",
+    "type": "stock",
+    "last_update": "2027-01-01"
+  },
+  "XLP": {
+    "floatShares": null,
+    "totalShares": 210172000,
+    "shortName": "State Street Consumer Staples S",
+    "type": "stock",
+    "last_update": "2027-01-01"
   }
 }

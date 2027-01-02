@@ -1,280 +1,205 @@
 {
   "symbol": "BNB-USD",
   "interval": "1mo",
-  "last_update": "2026-03-22 22:02:42",
+  "last_update": "2027-01-01 00:00:00",
+  "generated_at": "2027-01-02 02:17:55",
+  "fractals": [
+    {
+      "dt": "2022-08-01 00:00:00",
+      "mark": "顶分型",
+      "high": 336.8,
+      "low": 272.3
+    },
+    {
+      "dt": "2022-09-01 00:00:00",
+      "mark": "底分型",
+      "high": 300.0,
+      "low": 256.7
+    },
+    {
+      "dt": "2022-11-01 00:00:00",
+      "mark": "顶分型",
+      "high": 398.3,
+      "low": 256.8
+    },
+    {
+      "dt": "2022-12-01 00:00:00",
+      "mark": "底分型",
+      "high": 302.0,
+      "low": 220.0
+    },
+    {
+      "dt": "2023-04-01 00:00:00",
+      "mark": "顶分型",
+      "high": 350.0,
+      "low": 301.2
+    },
+    {
+      "dt": "2023-10-01 00:00:00",
+      "mark": "底分型",
+      "high": 221.3,
+      "low": 202.0
+    },
+    {
+      "dt": "2024-06-01 00:00:00",
+      "mark": "顶分型",
+      "high": 721.8,
+      "low": 551.2
+    },
+    {
+      "dt": "2024-08-01 00:00:00",
+      "mark": "底分型",
+      "high": 600.6,
+      "low": 400.0
+    },
+    {
+      "dt": "2024-12-01 00:00:00",
+      "mark": "顶分型",
+      "high": 793.86,
+      "low": 637.79
+    },
+    {
+      "dt": "2025-02-01 00:00:00",
+      "mark": "底分型",
+      "high": 619.99,
+      "low": 500.0
+    },
+    {
+      "dt": "2025-10-01 00:00:00",
+      "mark": "顶分型",
+      "high": 1375.11,
+      "low": 860.11
+    },
+    {
+      "dt": "2026-02-01 00:00:00",
+      "mark": "底分型",
+      "high": 654.19,
+      "low": 570.06
+    },
+    {
+      "dt": "2026-05-01 00:00:00",
+      "mark": "顶分型",
+      "high": 745.74,
+      "low": 613.79
+    },
+    {
+      "dt": "2026-07-01 00:00:00",
+      "mark": "底分型",
+      "high": 596.0,
+      "low": 537.25
+    },
+    {
+      "dt": "2026-10-01 00:00:00",
+      "mark": "顶分型",
+      "high": 809.99,
+      "low": 680.0
+    }
+  ],
   "bi": [
     {
-      "start_dt": "2017-11-01",
-      "end_dt": "2018-05-01",
-      "direction": 1,
-      "high": 16.220500946044922,
-      "low": 1.4625600576400757
+      "start_dt": "2022-06-01 00:00:00",
+      "end_dt": "2022-11-01 00:00:00",
+      "direction": "up",
+      "start_v": 183.4,
+      "end_v": 398.3,
+      "high": 398.3,
+      "low": 183.4
     },
     {
-      "start_dt": "2018-05-01",
-      "end_dt": "2018-11-01",
-      "direction": -1,
-      "high": 16.220500946044922,
-      "low": 4.442230224609375
+      "start_dt": "2022-11-01 00:00:00",
+      "end_dt": "2023-10-01 00:00:00",
+      "direction": "down",
+      "start_v": 398.3,
+      "end_v": 202.0,
+      "high": 398.3,
+      "low": 202.0
     },
     {
-      "start_dt": "2018-11-01",
-      "end_dt": "2019-05-01",
-      "direction": 1,
-      "high": 35.50450134277344,
-      "low": 4.442230224609375
+      "start_dt": "2023-10-01 00:00:00",
+      "end_dt": "2025-10-01 00:00:00",
+      "direction": "up",
+      "start_v": 202.0,
+      "end_v": 1375.11,
+      "high": 1375.11,
+      "low": 202.0
     },
     {
-      "start_dt": "2019-05-01",
-      "end_dt": "2019-11-01",
-      "direction": -1,
-      "high": 35.50450134277344,
-      "low": 14.195352554321287
+      "start_dt": "2025-10-01 00:00:00",
+      "end_dt": "2026-07-01 00:00:00",
+      "direction": "down",
+      "start_v": 1375.11,
+      "end_v": 537.25,
+      "high": 1375.11,
+      "low": 537.25
     },
     {
-      "start_dt": "2019-11-01",
-      "end_dt": "2020-05-01",
-      "direction": 1,
-      "high": 21.635713577270508,
-      "low": 14.195352554321287
+      "start_dt": "2026-07-01 00:00:00",
+      "end_dt": "2026-10-01 00:00:00",
+      "direction": "up",
+      "start_v": 537.25,
+      "end_v": 809.99,
+      "high": 809.99,
+      "low": 537.25
+    }
+  ],
+  "segments": [],
+  "zhongshu": [
+    {
+      "start_dt": "",
+      "end_dt": "Running",
+      "zg": 398.3,
+      "zd": 202.0,
+      "gg": 1375.11,
+      "dd": 183.4
     },
     {
-      "start_dt": "2020-05-01",
-      "end_dt": "2020-11-01",
-      "direction": -1,
-      "high": 35.28230667114258,
-      "low": 14.284379959106444
-    },
-    {
-      "start_dt": "2020-11-01",
-      "end_dt": "2021-05-01",
-      "direction": 1,
-      "high": 690.9319458007812,
-      "low": 25.897151947021484
-    },
-    {
-      "start_dt": "2021-05-01",
-      "end_dt": "2021-11-01",
-      "direction": -1,
-      "high": 690.9319458007812,
-      "low": 213.51646423339844
-    },
-    {
-      "start_dt": "2021-11-01",
-      "end_dt": "2022-05-01",
-      "direction": 1,
-      "high": 669.3458251953125,
-      "low": 216.3614959716797
-    },
-    {
-      "start_dt": "2022-05-01",
-      "end_dt": "2022-11-01",
-      "direction": -1,
-      "high": 412.4003601074219,
-      "low": 216.3614959716797
-    },
-    {
-      "start_dt": "2022-11-01",
-      "end_dt": "2023-05-01",
-      "direction": 1,
-      "high": 388.7155151367188,
-      "low": 250.6569366455078
-    },
-    {
-      "start_dt": "2023-05-01",
-      "end_dt": "2023-11-01",
-      "direction": -1,
-      "high": 339.39166259765625,
-      "low": 222.8603973388672
-    },
-    {
-      "start_dt": "2023-11-01",
-      "end_dt": "2024-05-01",
-      "direction": 1,
-      "high": 629.861083984375,
-      "low": 222.8603973388672
-    },
-    {
-      "start_dt": "2024-05-01",
-      "end_dt": "2024-11-01",
-      "direction": -1,
-      "high": 687.3417358398438,
-      "low": 538.0464477539062
-    },
-    {
-      "start_dt": "2024-11-01",
-      "end_dt": "2025-05-01",
-      "direction": 1,
-      "high": 695.868408203125,
-      "low": 543.9083251953125
-    },
-    {
-      "start_dt": "2025-05-01",
-      "end_dt": "2025-11-01",
-      "direction": -1,
-      "high": 1097.13818359375,
-      "low": 584.6096801757812
+      "start_dt": "",
+      "end_dt": "Running",
+      "zg": 1375.11,
+      "zd": 537.25,
+      "gg": 1375.11,
+      "dd": 537.25
     }
   ],
   "markers": [
     {
-      "time": "2018-10-01",
-      "peak_time": "2018-05-01",
+      "time": "2023-04-01 00:00:00",
+      "peak_time": "2022-11-01 00:00:00",
       "position": "aboveBar",
       "color": "#FF5E5E",
       "shape": "arrowDown",
-      "text": "S (Conf)",
-      "type": "Sell1",
+      "text": "S *",
+      "type": "Sell1_Confirmed",
       "size": 2
     },
     {
-      "time": "2019-04-01",
-      "peak_time": "2018-11-01",
+      "time": "2024-03-01 00:00:00",
+      "peak_time": "2023-10-01 00:00:00",
       "position": "belowBar",
       "color": "#00FFD1",
       "shape": "arrowUp",
-      "text": "B (Conf)",
-      "type": "Buy1",
+      "text": "B *",
+      "type": "Buy1_Confirmed",
       "size": 2
     },
     {
-      "time": "2019-10-01",
-      "peak_time": "2019-05-01",
+      "time": "2026-03-01 00:00:00",
+      "peak_time": "2025-10-01 00:00:00",
       "position": "aboveBar",
       "color": "#FF5E5E",
       "shape": "arrowDown",
-      "text": "S (Conf)",
-      "type": "Sell1",
+      "text": "S *",
+      "type": "Sell1_Confirmed",
       "size": 2
     },
     {
-      "time": "2020-04-01",
-      "peak_time": "2019-11-01",
+      "time": "2026-12-01 00:00:00",
+      "peak_time": "2026-07-01 00:00:00",
       "position": "belowBar",
       "color": "#00FFD1",
       "shape": "arrowUp",
-      "text": "B (Conf)",
-      "type": "Buy1",
-      "size": 2
-    },
-    {
-      "time": "2020-10-01",
-      "peak_time": "2020-05-01",
-      "position": "aboveBar",
-      "color": "#FF5E5E",
-      "shape": "arrowDown",
-      "text": "S (Conf)",
-      "type": "Sell1",
-      "size": 2
-    },
-    {
-      "time": "2021-04-01",
-      "peak_time": "2020-11-01",
-      "position": "belowBar",
-      "color": "#00FFD1",
-      "shape": "arrowUp",
-      "text": "B (Conf)",
-      "type": "Buy1",
-      "size": 2
-    },
-    {
-      "time": "2021-10-01",
-      "peak_time": "2021-05-01",
-      "position": "aboveBar",
-      "color": "#FF5E5E",
-      "shape": "arrowDown",
-      "text": "S (Conf)",
-      "type": "Sell1",
-      "size": 2
-    },
-    {
-      "time": "2022-04-01",
-      "peak_time": "2021-11-01",
-      "position": "belowBar",
-      "color": "#00FFD1",
-      "shape": "arrowUp",
-      "text": "B (Conf)",
-      "type": "Buy1",
-      "size": 2
-    },
-    {
-      "time": "2022-10-01",
-      "peak_time": "2022-05-01",
-      "position": "aboveBar",
-      "color": "#FF5E5E",
-      "shape": "arrowDown",
-      "text": "S (Conf)",
-      "type": "Sell1",
-      "size": 2
-    },
-    {
-      "time": "2023-04-01",
-      "peak_time": "2022-11-01",
-      "position": "belowBar",
-      "color": "#00FFD1",
-      "shape": "arrowUp",
-      "text": "B (Conf)",
-      "type": "Buy1",
-      "size": 2
-    },
-    {
-      "time": "2023-10-01",
-      "peak_time": "2023-05-01",
-      "position": "aboveBar",
-      "color": "#FF5E5E",
-      "shape": "arrowDown",
-      "text": "S (Conf)",
-      "type": "Sell1",
-      "size": 2
-    },
-    {
-      "time": "2024-04-01",
-      "peak_time": "2023-11-01",
-      "position": "belowBar",
-      "color": "#00FFD1",
-      "shape": "arrowUp",
-      "text": "B (Conf)",
-      "type": "Buy1",
-      "size": 2
-    },
-    {
-      "time": "2024-10-01",
-      "peak_time": "2024-05-01",
-      "position": "aboveBar",
-      "color": "#FF5E5E",
-      "shape": "arrowDown",
-      "text": "S (Conf)",
-      "type": "Sell1",
-      "size": 2
-    },
-    {
-      "time": "2025-04-01",
-      "peak_time": "2024-11-01",
-      "position": "belowBar",
-      "color": "#00FFD1",
-      "shape": "arrowUp",
-      "text": "B (Conf)",
-      "type": "Buy1",
-      "size": 2
-    },
-    {
-      "time": "2025-10-01",
-      "peak_time": "2025-05-01",
-      "position": "aboveBar",
-      "color": "#FF5E5E",
-      "shape": "arrowDown",
-      "text": "S (Conf)",
-      "type": "Sell1",
-      "size": 2
-    },
-    {
-      "time": "2026-03-01",
-      "peak_time": "2025-11-01",
-      "position": "belowBar",
-      "color": "#00FFD1",
-      "shape": "arrowUp",
-      "text": "B (Conf)",
-      "type": "Buy1",
+      "text": "B *",
+      "type": "Buy1_Confirmed",
       "size": 2
     }
   ]
