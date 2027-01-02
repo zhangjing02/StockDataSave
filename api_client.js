@@ -42,6 +42,8 @@
   const baseUrl = resolveApiBase();
   const isLocalOrigin = baseUrl === '';
 
+  const TOKEN_KEY = 'sds_auth_token';
+
   const state = {
     connected: false,
     source: 'init',
@@ -50,7 +52,26 @@
     totalMb: 0,
     bucket: '',
     prefix: '',
+    dbBackend: '',
+    dbConnected: false,
   };
+
+  function getAuthToken() {
+    try {
+      return (typeof window !== 'undefined' && window.localStorage) ? (window.localStorage.getItem(TOKEN_KEY) || '') : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function setAuthToken(token) {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        if (token) window.localStorage.setItem(TOKEN_KEY, String(token));
+        else window.localStorage.removeItem(TOKEN_KEY);
+      }
+    } catch (_) {}
+  }
 
   let watchlistPromise = null;
 
@@ -94,29 +115,46 @@
     updatePill('fallback', 'GitHub 静态兜底', msg);
   }
 
-  async function requestJson(method, path, body, opts) {
-    if (typeof fetch !== 'function') return null;
-    const timeoutMs = (opts && opts.timeoutMs) || (method === 'POST' ? 20000 : 15000);
+  async function requestDetailed(method, path, body, opts) {
+    if (typeof fetch !== 'function') return { ok: false, status: 0, data: null, error: 'fetch unavailable' };
+    const timeoutMs = (opts && opts.timeoutMs) || (method === 'POST' || method === 'PUT' || method === 'PATCH' ? 20000 : 15000);
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
-      const fetchOpts = { method };
+      const headers = {};
+      const tok = getAuthToken();
+      if (tok && !(opts && opts.noAuth)) {
+        headers.Authorization = `Bearer ${tok}`;
+      }
+      const fetchOpts = { method, headers };
       if (controller) fetchOpts.signal = controller.signal;
       if (body !== undefined) {
-        fetchOpts.headers = { 'Content-Type': 'application/json' };
+        headers['Content-Type'] = 'application/json';
         fetchOpts.body = JSON.stringify(body);
       }
       const res = await fetch(`${baseUrl}${path}`, fetchOpts);
-      if (!res.ok) return null;
-      const json = await res.json();
-      if (!json || json.ok !== true) return null;
+      let json = null;
+      try { json = await res.json(); } catch (_) {}
+      if (!res.ok || !json || json.ok !== true) {
+        return {
+          ok: false,
+          status: res.status,
+          data: null,
+          error: (json && json.error) || `HTTP ${res.status}`,
+        };
+      }
       markOnline((json.meta && json.meta.source) || 'api');
-      return json.data;
-    } catch (_) {
-      return null;
+      return { ok: true, status: res.status, data: json.data, error: '' };
+    } catch (err) {
+      return { ok: false, status: 0, data: null, error: err && err.name === 'AbortError' ? '请求超时' : '网络不可用' };
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  async function requestJson(method, path, body, opts) {
+    const res = await requestDetailed(method, path, body, opts);
+    return res.ok ? res.data : null;
   }
 
   async function getJson(path, opts) {
@@ -125,6 +163,18 @@
 
   async function postJson(path, body, opts) {
     return requestJson('POST', path, body, opts);
+  }
+
+  async function putJson(path, body, opts) {
+    return requestJson('PUT', path, body, opts);
+  }
+
+  async function patchJson(path, body, opts) {
+    return requestJson('PATCH', path, body, opts);
+  }
+
+  async function deleteJson(path, opts) {
+    return requestJson('DELETE', path, undefined, opts);
   }
 
   function getWatchlistCached() {
@@ -145,6 +195,8 @@
       state.totalMb = Number(data.quant_mb || 0);
       state.bucket = data.bucket || '';
       state.prefix = data.prefix || '';
+      state.dbBackend = data.db_backend || '';
+      state.dbConnected = Boolean(data.db_connected);
       markOnline(data.r2_connected ? 'r2' : 'local');
       return data;
     }
@@ -157,8 +209,14 @@
     baseUrl,
     isLocalOrigin,
     state,
+    getAuthToken,
+    setAuthToken,
+    requestDetailed,
     getJson,
     postJson,
+    putJson,
+    patchJson,
+    deleteJson,
     getWatchlistCached,
     checkHealth,
     markFallback,

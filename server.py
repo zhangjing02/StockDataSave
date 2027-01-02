@@ -6,6 +6,7 @@ from __future__ import annotations
 import hmac
 import math
 import os
+import secrets
 import sys
 import threading
 from collections import OrderedDict
@@ -24,6 +25,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import auth_utils as auth
 import r2_storage as r2s
 import sync_r2_lake as r2sync
 from workspace_store import WorkspaceStore
@@ -42,7 +44,56 @@ r2 = r2s.get_r2_client(SCRIPT_DIR)
 _db_path = os.environ.get("WORKSPACE_DB_PATH", "workspace.db")
 if not os.path.isabs(_db_path):
     _db_path = os.path.join(SCRIPT_DIR, _db_path)
-store = WorkspaceStore(_db_path)
+store = WorkspaceStore(_db_path, database_url=os.environ.get("DATABASE_URL"))
+_FALLBACK_JWT_SECRET = secrets.token_urlsafe(32)
+
+
+def _jwt_secret() -> str:
+    return (
+        os.environ.get("JWT_SECRET", "").strip()
+        or os.environ.get("ADMIN_API_KEY", "").strip()
+        or _FALLBACK_JWT_SECRET
+    )
+
+
+def get_optional_user(request: Request) -> Optional[Dict[str, Any]]:
+    auth_hdr = request.headers.get("Authorization", "").strip()
+    token = ""
+    if auth_hdr.lower().startswith("bearer "):
+        token = auth_hdr[7:].strip()
+    x_key = request.headers.get("X-API-Key", "").strip()
+
+    if token.startswith(auth.API_KEY_PREFIX):
+        return store.authenticate_api_key(auth.hash_api_key(token))
+    if x_key.startswith(auth.API_KEY_PREFIX):
+        return store.authenticate_api_key(auth.hash_api_key(x_key))
+    if token:
+        payload = auth.verify_access_token(token, _jwt_secret())
+        if payload and payload.get("sub") is not None:
+            user = store.get_user_by_id(int(payload["sub"]))
+            if user and user.get("is_active"):
+                return user
+    return None
+
+
+def require_user(request: Request) -> Dict[str, Any]:
+    user = get_optional_user(request)
+    if not user:
+        raise PermissionError("Authentication required")
+    return user
+
+
+def resolve_workspace_actor(request: Request, write: bool = False) -> int:
+    user = get_optional_user(request)
+    if user:
+        return int(user["id"])
+    if write:
+        expected = os.environ.get("ADMIN_API_KEY", "").strip()
+        if expected:
+            provided = request.headers.get("X-API-Key", "").strip()
+            if not provided or not hmac.compare_digest(provided, expected):
+                raise PermissionError("Authentication required")
+    return 0
 
 app = FastAPI(title="StockDataSave Quant API", version="1.0.0")
 
@@ -263,6 +314,7 @@ def _build_markers(stage: str, signals: List[Dict[str, Any]], meta_tag: str = ""
 async def api_v1_health():
     stats = r2.get_prefix_stats()
     manifest = stats.get("manifest") or {}
+    db_info = store.health_info()
     return _ok(
         {
             "status": "ok",
@@ -273,11 +325,116 @@ async def api_v1_health():
             "latest_daily_date": manifest.get("latest_daily_date", ""),
             "quant_objects": stats.get("objects", 0),
             "quant_mb": stats.get("total_mb", 0.0),
-            "db_ready": os.path.isfile(store.db_path),
-            "auth_enabled": bool(os.environ.get("ADMIN_API_KEY", "").strip()),
+            "db_ready": bool(db_info.get("connected")),
+            "db_backend": db_info.get("backend"),
+            "db_connected": bool(db_info.get("connected")),
+            "users_count": int(db_info.get("users_count") or 0),
+            "auth_enabled": True,
         },
         source="r2" if stats.get("connected") else "local",
     )
+
+
+# ── /api/v1/ Auth & Personal API Keys ────────────────────────
+
+@app.post("/api/v1/auth/register")
+async def api_v1_auth_register(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    email = auth.normalize_email(body.get("email", ""))
+    password = str(body.get("password", ""))
+    if not auth.validate_email(email):
+        return _err("请输入有效的邮箱地址", status_code=400)
+    pw_err = auth.validate_password(password)
+    if pw_err:
+        return _err(pw_err, status_code=400)
+    if store.get_user_by_email(email):
+        return _err("该邮箱已注册，请直接登录", status_code=409)
+    display_name = auth.normalize_display_name(body.get("display_name"), email)
+    pw_hash = auth.hash_password(password)
+    user = store.create_user(email=email, display_name=display_name, password_hash=pw_hash)
+    token = auth.create_access_token(user, _jwt_secret())
+    return _ok({"token": token, "user": user, "db_backend": store.backend_name}, source=store.backend_name, status_code=201)
+
+
+@app.post("/api/v1/auth/login")
+async def api_v1_auth_login(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    email = auth.normalize_email(body.get("email", ""))
+    password = str(body.get("password", ""))
+    rec = store.get_user_by_email(email, include_secret=True)
+    if not rec or not rec.get("is_active") or not auth.verify_password(password, rec.get("password_hash", "")):
+        return _err("邮箱或密码错误", status_code=401)
+    user = store._public_user(rec)
+    token = auth.create_access_token(user, _jwt_secret())
+    return _ok({"token": token, "user": user, "db_backend": store.backend_name}, source=store.backend_name)
+
+
+@app.get("/api/v1/auth/me")
+async def api_v1_auth_me(request: Request):
+    user = require_user(request)
+    keys = store.list_api_keys(int(user["id"]))
+    active_cnt = sum(1 for k in keys if not k.get("revoked_at"))
+    return _ok(
+        {
+            "user": user,
+            "db_backend": store.backend_name,
+            "active_api_keys": active_cnt,
+        },
+        source=store.backend_name,
+    )
+
+
+@app.patch("/api/v1/auth/me")
+async def api_v1_auth_update_me(request: Request):
+    user = require_user(request)
+    uid = int(user["id"])
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    new_name = body.get("display_name")
+    new_pw = body.get("new_password")
+    dn_clean = str(new_name).strip()[:40] if new_name is not None and str(new_name).strip() else None
+    pw_hash = None
+    if new_pw:
+        cur_pw = str(body.get("current_password") or "")
+        full = store.get_user_by_id(uid, include_secret=True)
+        if not full or not auth.verify_password(cur_pw, full.get("password_hash", "")):
+            return _err("当前密码不正确", status_code=401)
+        pw_err = auth.validate_password(str(new_pw))
+        if pw_err:
+            return _err(pw_err, status_code=400)
+        pw_hash = auth.hash_password(str(new_pw))
+    updated = store.update_user_profile(uid, display_name=dn_clean, password_hash=pw_hash)
+    return _ok({"user": updated}, source=store.backend_name)
+
+
+@app.get("/api/v1/auth/api-keys")
+async def api_v1_auth_list_keys(request: Request):
+    user = require_user(request)
+    return _ok({"keys": store.list_api_keys(int(user["id"]))}, source=store.backend_name)
+
+
+@app.post("/api/v1/auth/api-keys")
+async def api_v1_auth_create_key(request: Request):
+    user = require_user(request)
+    body = await request.json()
+    label = str((body or {}).get("label") or "Trading Bot").strip()[:60]
+    scopes = str((body or {}).get("scopes") or "paper:trade,strategy:write").strip()[:120]
+    raw_key, key_prefix, key_hash = auth.generate_api_key()
+    rec = store.create_api_key(int(user["id"]), label=label, key_prefix=key_prefix, key_hash=key_hash, scopes=scopes)
+    return _ok({"key": rec, "raw_api_key": raw_key}, source=store.backend_name, status_code=201)
+
+
+@app.delete("/api/v1/auth/api-keys/{key_id}")
+async def api_v1_auth_revoke_key(key_id: int, request: Request):
+    user = require_user(request)
+    if not store.revoke_api_key(int(user["id"]), key_id):
+        return _err("API key not found or already revoked", status_code=404)
+    return _ok({"revoked": key_id}, source=store.backend_name)
 
 
 @app.post("/api/v1/jobs/sync")
@@ -1425,78 +1582,82 @@ async def api_v1_data_quality():
     return _ok(doc, source=src)
 
 
-# ── /api/v1/ Workspace CRUD (SQLite persisted, write-auth) ───
+# ── /api/v1/ Workspace CRUD (user-scoped, Neon Postgres / SQLite) ───
 
 @app.get("/api/v1/workspace/params/{symbol}")
-async def api_v1_get_params(symbol: str):
-    row = store.get_symbol_params(symbol)
-    return _ok(row or {"symbol": symbol.strip(), "params": None, "updated_at": None}, source="sqlite")
+async def api_v1_get_params(symbol: str, request: Request):
+    uid = resolve_workspace_actor(request, write=False)
+    row = store.get_symbol_params(symbol, user_id=uid)
+    return _ok(row or {"user_id": uid, "symbol": symbol.strip(), "params": None, "updated_at": None}, source=store.backend_name)
 
 
 @app.put("/api/v1/workspace/params/{symbol}")
 async def api_v1_put_params(symbol: str, request: Request):
-    require_api_key(request)
+    uid = resolve_workspace_actor(request, write=True)
     body = await request.json()
     params = body.get("params") if isinstance(body, dict) and "params" in body else body
     if not isinstance(params, dict):
         return _err("params must be a JSON object", status_code=400)
-    saved = store.upsert_symbol_params(symbol, params)
-    return _ok(saved, source="sqlite")
+    saved = store.upsert_symbol_params(symbol, params, user_id=uid)
+    return _ok(saved, source=store.backend_name)
 
 
 @app.get("/api/v1/workspace/predictions")
-async def api_v1_list_predictions(symbol: Optional[str] = Query(None), status: Optional[str] = Query(None)):
-    return _ok(store.list_predictions(symbol=symbol, status=status), source="sqlite")
+async def api_v1_list_predictions(request: Request, symbol: Optional[str] = Query(None), status: Optional[str] = Query(None)):
+    uid = resolve_workspace_actor(request, write=False)
+    return _ok(store.list_predictions(symbol=symbol, status=status, user_id=uid), source=store.backend_name)
 
 
 @app.post("/api/v1/workspace/predictions")
 async def api_v1_create_prediction(request: Request):
-    require_api_key(request)
+    uid = resolve_workspace_actor(request, write=True)
     body = await request.json()
     if not isinstance(body, dict) or not body.get("symbol"):
         return _err("symbol is required", status_code=400)
-    return _ok(store.create_prediction(body), source="sqlite", status_code=201)
+    return _ok(store.create_prediction(body, user_id=uid), source=store.backend_name, status_code=201)
 
 
 @app.delete("/api/v1/workspace/predictions/{pred_id}")
 async def api_v1_delete_prediction(pred_id: int, request: Request):
-    require_api_key(request)
-    if not store.delete_prediction(pred_id):
+    uid = resolve_workspace_actor(request, write=True)
+    if not store.delete_prediction(pred_id, user_id=uid):
         return _err("prediction not found", status_code=404)
-    return _ok({"deleted": pred_id}, source="sqlite")
+    return _ok({"deleted": pred_id}, source=store.backend_name)
 
 
 @app.get("/api/v1/workspace/notes/{symbol}")
-async def api_v1_list_notes(symbol: str):
-    return _ok(store.list_notes(symbol), source="sqlite")
+async def api_v1_list_notes(symbol: str, request: Request):
+    uid = resolve_workspace_actor(request, write=False)
+    return _ok(store.list_notes(symbol, user_id=uid), source=store.backend_name)
 
 
 @app.post("/api/v1/workspace/notes/{symbol}")
 async def api_v1_create_note(symbol: str, request: Request):
-    require_api_key(request)
+    uid = resolve_workspace_actor(request, write=True)
     body = await request.json()
     content = (body or {}).get("content", "").strip()
     if not content:
         return _err("content is required", status_code=400)
-    return _ok(store.create_note(symbol, content, tag=body.get("tag", "研报")), source="sqlite", status_code=201)
+    return _ok(store.create_note(symbol, content, tag=body.get("tag", "研报"), user_id=uid), source=store.backend_name, status_code=201)
 
 
 @app.delete("/api/v1/workspace/notes/{note_id}")
 async def api_v1_delete_note(note_id: int, request: Request):
-    require_api_key(request)
-    if not store.delete_note(note_id):
+    uid = resolve_workspace_actor(request, write=True)
+    if not store.delete_note(note_id, user_id=uid):
         return _err("note not found", status_code=404)
-    return _ok({"deleted": note_id}, source="sqlite")
+    return _ok({"deleted": note_id}, source=store.backend_name)
 
 
 @app.get("/api/v1/workspace/custom-strategies")
-async def api_v1_list_custom_strategies():
-    return _ok(store.list_custom_strategies(), source="sqlite")
+async def api_v1_list_custom_strategies(request: Request):
+    uid = resolve_workspace_actor(request, write=False)
+    return _ok(store.list_custom_strategies(user_id=uid), source=store.backend_name)
 
 
 @app.post("/api/v1/workspace/custom-strategies")
 async def api_v1_create_custom_strategy(request: Request):
-    require_api_key(request)
+    uid = resolve_workspace_actor(request, write=True)
     body = await request.json()
     name = (body or {}).get("name", "").strip()
     config = (body or {}).get("config")
@@ -1504,19 +1665,19 @@ async def api_v1_create_custom_strategy(request: Request):
         return _err("name and config object are required", status_code=400)
     return _ok(
         store.create_custom_strategy(
-            name=name, config=config, stage=body.get("stage", "v6"), description=body.get("description", "")
+            name=name, config=config, stage=body.get("stage", "v6"), description=body.get("description", ""), user_id=uid
         ),
-        source="sqlite",
+        source=store.backend_name,
         status_code=201,
     )
 
 
 @app.delete("/api/v1/workspace/custom-strategies/{strat_id}")
 async def api_v1_delete_custom_strategy(strat_id: int, request: Request):
-    require_api_key(request)
-    if not store.delete_custom_strategy(strat_id):
+    uid = resolve_workspace_actor(request, write=True)
+    if not store.delete_custom_strategy(strat_id, user_id=uid):
         return _err("custom strategy not found", status_code=404)
-    return _ok({"deleted": strat_id}, source="sqlite")
+    return _ok({"deleted": strat_id}, source=store.backend_name)
 
 
 # ── Legacy Compatibility (/api/run_strategy) ─────────────────

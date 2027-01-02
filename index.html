@@ -169,7 +169,9 @@
             <button type="button" id="evalCenterBtn" class="header-pill-btn" onclick="switchMainTab('eval')" title="查看历史预测命中/失败统计与多策略行情对比">
               <i class="fas fa-clipboard-check"></i> 预测复盘
             </button>
-            <i class="far fa-user-circle"></i>
+            <button type="button" id="authHeaderBtn" class="header-auth-btn" onclick="window.AuthModule && window.AuthModule.openModal()" title="登录或注册以保存个人策略、参数与模拟盘数据">
+              <i class="far fa-user-circle"></i><span>登录 / 注册</span>
+            </button>
             <button type="button" id="lsBellBtn" class="header-bell-btn" onclick="openLowerShadowAlerts()" title="查看每日长下影入场雷达与自动复盘">
               <i class="far fa-bell"></i>
               <span id="lsBellBadge" class="bell-badge" style="display:none;">0</span>
@@ -425,6 +427,7 @@ results = on_calculate(df)
     </div>
   </div>
   <script src="api_client.js"></script>
+  <script src="auth_client.js"></script>
   <script src="sector_comparison.js"></script>
   <script src="lower_shadow_strategy.js"></script>
   <script src="strategy_eval.js"></script>
