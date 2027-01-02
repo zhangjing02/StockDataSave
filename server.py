@@ -26,6 +26,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import auth_utils as auth
+import email_service as emsvc
 import paper_engine as pe
 import r2_storage as r2s
 import strategy_review as srev
@@ -335,12 +336,89 @@ async def api_v1_health():
             "db_connected": bool(db_info.get("connected")),
             "users_count": int(db_info.get("users_count") or 0),
             "auth_enabled": True,
+            "email_otp_enabled": emsvc.is_email_configured(),
         },
         source="r2" if stats.get("connected") else "local",
     )
 
 
-# ── /api/v1/ Auth & Personal API Keys ────────────────────────
+# ── /api/v1/ Auth, Email OTP & Personal API Keys ─────────────
+
+OTP_TTL_MINUTES = 10
+OTP_COOLDOWN_SECONDS = 60
+
+
+@app.get("/api/v1/auth/config")
+async def api_v1_auth_config():
+    return _ok(
+        {
+            "min_password_length": auth.MIN_PASSWORD_LENGTH,
+            "email_otp_enabled": emsvc.is_email_configured(),
+            "otp_ttl_minutes": OTP_TTL_MINUTES,
+            "cooldown_seconds": OTP_COOLDOWN_SECONDS,
+            "email_status": emsvc.get_email_status(),
+        },
+        source="config",
+    )
+
+
+@app.post("/api/v1/auth/send-code")
+async def api_v1_auth_send_code(request: Request):
+    from datetime import timedelta
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    purpose = str(body.get("purpose") or "").strip().lower()
+    if purpose not in auth.OTP_PURPOSES:
+        return _err("Invalid OTP purpose", status_code=400)
+
+    if purpose == "change_password":
+        user = require_user(request)
+        email = auth.normalize_email(user["email"])
+    else:
+        email = auth.normalize_email(body.get("email", ""))
+        if not auth.validate_email(email):
+            return _err("请输入有效的邮箱地址", status_code=400)
+        exists = bool(store.get_user_by_email(email))
+        if purpose == "register" and exists:
+            return _err("该邮箱已注册，请直接登录", status_code=409)
+        if purpose == "reset_password" and not exists:
+            return _err("该邮箱尚未注册", status_code=404)
+
+    if not emsvc.is_email_configured():
+        return _err("邮箱发信服务尚未配置，请联系管理员添加 Gmail SMTP 应用专用密码 (SMTP_USER / SMTP_PASS)", status_code=503)
+
+    last_ts = store.latest_otp_created_at(email, purpose)
+    if last_ts:
+        try:
+            dt_last = datetime.strptime(last_ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            elapsed = (datetime.now(timezone.utc) - dt_last).total_seconds()
+            if elapsed < OTP_COOLDOWN_SECONDS:
+                wait_s = max(1, int(OTP_COOLDOWN_SECONDS - elapsed))
+                return _err(f"发送过于频繁，请 {wait_s} 秒后再试", status_code=429)
+        except ValueError:
+            pass
+
+    code = auth.generate_otp_code()
+    code_hash = auth.hash_otp_code(email, purpose, code, _jwt_secret())
+    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=OTP_TTL_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    store.create_email_otp(email, purpose, code_hash, expires_at)
+    try:
+        emsvc.send_otp_email(email, code, purpose, ttl_minutes=OTP_TTL_MINUTES)
+    except Exception as exc:
+        return _err(f"邮件发送失败：{str(exc)[:140]}", status_code=502)
+
+    return _ok(
+        {
+            "sent": True,
+            "email": email,
+            "purpose": purpose,
+            "ttl_minutes": OTP_TTL_MINUTES,
+            "cooldown_seconds": OTP_COOLDOWN_SECONDS,
+        },
+        source="smtp",
+    )
+
 
 @app.post("/api/v1/auth/register")
 async def api_v1_auth_register(request: Request):
@@ -356,11 +434,50 @@ async def api_v1_auth_register(request: Request):
         return _err(pw_err, status_code=400)
     if store.get_user_by_email(email):
         return _err("该邮箱已注册，请直接登录", status_code=409)
+
+    if emsvc.is_email_configured():
+        code = str(body.get("code") or "").strip()
+        if not code:
+            return _err("请输入邮箱验证码", status_code=400)
+        ok_otp, otp_err = store.verify_and_consume_otp(email, "register", auth.hash_otp_code(email, "register", code, _jwt_secret()))
+        if not ok_otp:
+            return _err(otp_err, status_code=400)
+
     display_name = auth.normalize_display_name(body.get("display_name"), email)
     pw_hash = auth.hash_password(password)
     user = store.create_user(email=email, display_name=display_name, password_hash=pw_hash)
     token = auth.create_access_token(user, _jwt_secret())
     return _ok({"token": token, "user": user, "db_backend": store.backend_name}, source=store.backend_name, status_code=201)
+
+
+@app.post("/api/v1/auth/reset-password")
+async def api_v1_auth_reset_password(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    email = auth.normalize_email(body.get("email", ""))
+    code = str(body.get("code") or "").strip()
+    new_pw = str(body.get("new_password") or "")
+    if not auth.validate_email(email):
+        return _err("请输入有效的邮箱地址", status_code=400)
+    pw_err = auth.validate_password(new_pw)
+    if pw_err:
+        return _err(pw_err, status_code=400)
+    if not code:
+        return _err("请输入邮箱验证码", status_code=400)
+    if not store.get_user_by_email(email):
+        return _err("该邮箱尚未注册", status_code=404)
+
+    ok_otp, otp_err = store.verify_and_consume_otp(
+        email, "reset_password", auth.hash_otp_code(email, "reset_password", code, _jwt_secret())
+    )
+    if not ok_otp:
+        return _err(otp_err, status_code=400)
+
+    updated = store.update_user_password_by_email(email, auth.hash_password(new_pw))
+    if not updated:
+        return _err("重置失败，账户不存在", status_code=404)
+    return _ok({"reset": True, "email": email, "message": "密码已重置，请使用新密码登录"}, source=store.backend_name)
 
 
 @app.post("/api/v1/auth/login")
@@ -405,13 +522,22 @@ async def api_v1_auth_update_me(request: Request):
     dn_clean = str(new_name).strip()[:40] if new_name is not None and str(new_name).strip() else None
     pw_hash = None
     if new_pw:
-        cur_pw = str(body.get("current_password") or "")
-        full = store.get_user_by_id(uid, include_secret=True)
-        if not full or not auth.verify_password(cur_pw, full.get("password_hash", "")):
-            return _err("当前密码不正确", status_code=401)
         pw_err = auth.validate_password(str(new_pw))
         if pw_err:
             return _err(pw_err, status_code=400)
+        email_code = str(body.get("email_code") or "").strip()
+        if email_code:
+            em = auth.normalize_email(user["email"])
+            ok_otp, otp_err = store.verify_and_consume_otp(
+                em, "change_password", auth.hash_otp_code(em, "change_password", email_code, _jwt_secret())
+            )
+            if not ok_otp:
+                return _err(otp_err, status_code=400)
+        else:
+            cur_pw = str(body.get("current_password") or "")
+            full = store.get_user_by_id(uid, include_secret=True)
+            if not full or not auth.verify_password(cur_pw, full.get("password_hash", "")):
+                return _err("当前密码不正确（或改用邮箱验证码修改）", status_code=401)
         pw_hash = auth.hash_password(str(new_pw))
     updated = store.update_user_profile(uid, display_name=dn_clean, password_hash=pw_hash)
     return _ok({"user": updated}, source=store.backend_name)
@@ -2676,6 +2802,39 @@ async def api_v1_delete_review(review_id: int, request: Request):
     if not store.delete_strategy_review(int(user["id"]), review_id):
         return _err("复盘报告不存在", status_code=404)
     return _ok({"deleted": review_id}, source=store.backend_name)
+
+
+# ── /api/v1/ User Favorites (US, A-Shares, ETFs, Crypto) ─────
+
+@app.get("/api/v1/favorites")
+async def api_v1_list_favorites(request: Request):
+    user = require_user(request)
+    return _ok({"favorites": store.list_favorites(int(user["id"]))}, source=store.backend_name)
+
+
+@app.post("/api/v1/favorites")
+async def api_v1_add_favorite(request: Request):
+    user = require_user(request)
+    uid = int(user["id"])
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    symbol = str(body.get("symbol") or "").strip().upper()
+    if not symbol:
+        return _err("symbol is required", status_code=400)
+    market = str(body.get("market") or ("cn_stock" if symbol.endswith((".SS", ".SZ")) else ("crypto" if symbol.endswith("-USD") else "us_stock"))).strip().lower()
+    display_name = str(body.get("display_name") or symbol).strip()[:80]
+    fav = store.upsert_favorite(uid, symbol, market, display_name)
+    return _ok({"favorite": fav, "favorites": store.list_favorites(uid)}, source=store.backend_name)
+
+
+@app.delete("/api/v1/favorites/{symbol}")
+async def api_v1_delete_favorite(symbol: str, request: Request):
+    user = require_user(request)
+    uid = int(user["id"])
+    sym = symbol.strip().upper()
+    deleted = store.delete_favorite(uid, sym)
+    return _ok({"deleted": deleted, "symbol": sym, "favorites": store.list_favorites(uid)}, source=store.backend_name)
 
 
 # ── Legacy Compatibility (/api/run_strategy) ─────────────────

@@ -15,6 +15,8 @@ from typing import Any, Dict, Optional, Tuple
 PBKDF2_ITERS = 260_000
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 API_KEY_PREFIX = "sds_live_"
+MIN_PASSWORD_LENGTH = 6
+OTP_PURPOSES = frozenset({"register", "reset_password", "change_password"})
 
 
 def normalize_email(email: str) -> str:
@@ -27,11 +29,20 @@ def validate_email(email: str) -> bool:
 
 def validate_password(password: str) -> Optional[str]:
     pw = str(password or "")
-    if len(pw) < 8:
-        return "密码长度至少 8 位"
+    if len(pw) < MIN_PASSWORD_LENGTH:
+        return f"密码长度至少 {MIN_PASSWORD_LENGTH} 位"
     if len(pw) > 128:
         return "密码长度不能超过 128 位"
     return None
+
+
+def generate_otp_code() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def hash_otp_code(email: str, purpose: str, code: str, secret: str) -> str:
+    msg = f"{normalize_email(email)}|{str(purpose).strip().lower()}|{str(code).strip()}".encode("utf-8")
+    return hmac.new(str(secret).encode("utf-8"), msg, hashlib.sha256).hexdigest()
 
 
 def normalize_display_name(name: Optional[str], email: str) -> str:

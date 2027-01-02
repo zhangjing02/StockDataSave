@@ -8,8 +8,13 @@
     user: null,
     dbBackend: '',
     modalOpen: false,
-    guestTab: 'login',   // 'login' | 'register'
+    guestTab: 'login',   // 'login' | 'register' | 'forgot'
     userTab: 'profile',  // 'profile' | 'keys'
+    pwChangeMode: 'old', // 'old' | 'otp'
+    emailOtpEnabled: false,
+    minPasswordLength: 6,
+    otpCooldown: 0,
+    otpTimer: null,
     keys: [],
     lastCreatedKey: '',
     message: '',
@@ -107,8 +112,66 @@
   }
 
   function switchGuestTab(tab) {
-    authState.guestTab = tab === 'register' ? 'register' : 'login';
+    authState.guestTab = (tab === 'register' || tab === 'forgot') ? tab : 'login';
     setMsg('', 'info');
+    renderModal();
+  }
+
+  function switchPwChangeMode(mode) {
+    authState.pwChangeMode = mode === 'otp' ? 'otp' : 'old';
+    setMsg('', 'info');
+    renderModal();
+  }
+
+  function startOtpCooldown(sec) {
+    authState.otpCooldown = Number(sec || 60);
+    if (authState.otpTimer) clearInterval(authState.otpTimer);
+    authState.otpTimer = setInterval(() => {
+      authState.otpCooldown = Math.max(0, authState.otpCooldown - 1);
+      if (authState.otpCooldown === 0 && authState.otpTimer) {
+        clearInterval(authState.otpTimer);
+        authState.otpTimer = null;
+      }
+      const btn = document.getElementById('authSendOtpBtn');
+      if (btn) {
+        btn.disabled = authState.otpCooldown > 0;
+        btn.textContent = authState.otpCooldown > 0 ? `${authState.otpCooldown}s 后重发` : '获取验证码';
+      }
+    }, 1000);
+  }
+
+  async function loadAuthConfig() {
+    if (!root.QuantApi) return;
+    const res = await root.QuantApi.requestDetailed('GET', '/api/v1/auth/config', undefined, { noAuth: true, timeoutMs: 10000 });
+    if (res.ok && res.data) {
+      authState.emailOtpEnabled = Boolean(res.data.email_otp_enabled);
+      authState.minPasswordLength = Number(res.data.min_password_length || 6);
+      if (authState.modalOpen) renderModal();
+    }
+  }
+
+  async function sendOtpCode(purpose) {
+    if (!root.QuantApi || authState.otpCooldown > 0) return;
+    let email = '';
+    if (purpose === 'change_password') {
+      email = authState.user ? authState.user.email : '';
+    } else {
+      const emailEl = document.getElementById('authEmail');
+      email = emailEl ? emailEl.value.trim() : '';
+      if (!email) {
+        setMsg('请先填写邮箱地址再获取验证码', 'error');
+        renderModal();
+        return;
+      }
+    }
+    const res = await root.QuantApi.requestDetailed('POST', '/api/v1/auth/send-code', { email, purpose }, { noAuth: purpose !== 'change_password', timeoutMs: 20000 });
+    if (!res.ok) {
+      setMsg(res.error || '发送验证码失败', 'error');
+      renderModal();
+      return;
+    }
+    setMsg(`验证码已发送至 ${email}（10 分钟内有效）`, 'ok');
+    startOtpCooldown(res.data.cooldown_seconds || 60);
     renderModal();
   }
 
@@ -152,20 +215,37 @@
   async function submitAuthForm(ev) {
     if (ev && ev.preventDefault) ev.preventDefault();
     if (!root.QuantApi || authState.busy) return;
-    const isReg = authState.guestTab === 'register';
+    const tab = authState.guestTab;
     const emailEl = document.getElementById('authEmail');
     const pwEl = document.getElementById('authPassword');
     const nameEl = document.getElementById('authDisplayName');
+    const codeEl = document.getElementById('authOtpCode');
     const email = emailEl ? emailEl.value.trim() : '';
     const password = pwEl ? pwEl.value : '';
     const display_name = nameEl ? nameEl.value.trim() : '';
+    const code = codeEl ? codeEl.value.trim() : '';
 
     authState.busy = true;
     setMsg('', 'info');
     renderModal();
 
+    if (tab === 'forgot') {
+      const res = await root.QuantApi.requestDetailed('POST', '/api/v1/auth/reset-password', { email, code, new_password: password }, { noAuth: true, timeoutMs: 15000 });
+      authState.busy = false;
+      if (!res.ok) {
+        setMsg(res.error || '重置密码失败', 'error');
+        renderModal();
+        return;
+      }
+      authState.guestTab = 'login';
+      setMsg('密码已重置，请使用新密码登录', 'ok');
+      renderModal();
+      return;
+    }
+
+    const isReg = tab === 'register';
     const path = isReg ? '/api/v1/auth/register' : '/api/v1/auth/login';
-    const payload = isReg ? { email, password, display_name } : { email, password };
+    const payload = isReg ? { email, password, display_name, code } : { email, password };
     const res = await root.QuantApi.requestDetailed('POST', path, payload, { noAuth: true, timeoutMs: 15000 });
     authState.busy = false;
 
@@ -189,10 +269,15 @@
     const dnEl = document.getElementById('profDisplayName');
     const cpwEl = document.getElementById('profCurPw');
     const npwEl = document.getElementById('profNewPw');
+    const otpEl = document.getElementById('profOtpCode');
     const body = { display_name: dnEl ? dnEl.value.trim() : '' };
     if (npwEl && npwEl.value) {
-      body.current_password = cpwEl ? cpwEl.value : '';
       body.new_password = npwEl.value;
+      if (authState.pwChangeMode === 'otp') {
+        body.email_code = otpEl ? otpEl.value.trim() : '';
+      } else {
+        body.current_password = cpwEl ? cpwEl.value : '';
+      }
     }
     authState.busy = true;
     renderModal();
@@ -278,7 +363,11 @@
       : '';
 
     if (!authState.user) {
-      const isReg = authState.guestTab === 'register';
+      const tab = authState.guestTab;
+      const isReg = tab === 'register';
+      const isForgot = tab === 'forgot';
+      const minPw = authState.minPasswordLength || 6;
+      const cdLabel = authState.otpCooldown > 0 ? `${authState.otpCooldown}s 后重发` : '获取验证码';
       el.innerHTML = `
         <div class="auth-modal-card">
           <div class="auth-modal-head">
@@ -286,8 +375,9 @@
             <button type="button" class="auth-close-btn" onclick="window.AuthModule.closeModal()">&times;</button>
           </div>
           <div class="auth-tabs">
-            <button type="button" class="auth-tab ${!isReg ? 'active' : ''}" onclick="window.AuthModule.switchGuestTab('login')">登录</button>
+            <button type="button" class="auth-tab ${tab === 'login' ? 'active' : ''}" onclick="window.AuthModule.switchGuestTab('login')">登录</button>
             <button type="button" class="auth-tab ${isReg ? 'active' : ''}" onclick="window.AuthModule.switchGuestTab('register')">注册新账户</button>
+            <button type="button" class="auth-tab ${isForgot ? 'active' : ''}" onclick="window.AuthModule.switchGuestTab('forgot')">忘记密码</button>
           </div>
           ${msgHtml}
           <form class="auth-form" onsubmit="window.AuthModule.submitAuthForm(event)">
@@ -299,11 +389,19 @@
             <label>邮箱
               <input id="authEmail" type="email" required autocomplete="email" placeholder="you@example.com" />
             </label>
-            <label>密码${isReg ? '（至少 8 位）' : ''}
-              <input id="authPassword" type="password" required minlength="8" autocomplete="${isReg ? 'new-password' : 'current-password'}" placeholder="••••••••" />
+            ${(isReg || isForgot) ? `
+              <label>邮箱验证码${isReg && !authState.emailOtpEnabled ? '（SMTP 待配置，当前可留空直注）' : ''}
+                <div class="auth-otp-row">
+                  <input id="authOtpCode" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字验证码" ${(isForgot || authState.emailOtpEnabled) ? 'required' : ''} />
+                  <button type="button" id="authSendOtpBtn" class="auth-otp-btn" ${authState.otpCooldown > 0 ? 'disabled' : ''} onclick="window.AuthModule.sendOtpCode('${isForgot ? 'reset_password' : 'register'}')">${cdLabel}</button>
+                </div>
+              </label>
+            ` : ''}
+            <label>${isForgot ? '新密码' : '密码'}${(isReg || isForgot) ? `（至少 ${minPw} 位，支持简单字母/数字）` : ''}
+              <input id="authPassword" type="password" required minlength="${minPw}" autocomplete="${(isReg || isForgot) ? 'new-password' : 'current-password'}" placeholder="请输入密码" />
             </label>
             <button type="submit" class="auth-primary-btn" ${authState.busy ? 'disabled' : ''}>
-              ${authState.busy ? '提交中...' : (isReg ? '创建账户并登录' : '登录账户')}
+              ${authState.busy ? '提交中...' : (isForgot ? '验证并重置密码' : (isReg ? '创建账户并登录' : '登录账户'))}
             </button>
           </form>
           <div class="auth-foot-note">存储后端：${esc(dbBadgeLabel())}</div>
@@ -336,8 +434,19 @@
               <input id="profDisplayName" type="text" maxlength="40" value="${esc(u.display_name)}" />
             </label>
             <label>修改密码（留空则不修改）
-              <input id="profCurPw" type="password" placeholder="当前密码" autocomplete="current-password" />
-              <input id="profNewPw" type="password" placeholder="新密码（至少 8 位）" autocomplete="new-password" style="margin-top:6px;" />
+              <div class="auth-pw-mode-bar">
+                <button type="button" class="auth-pw-mode-btn ${authState.pwChangeMode === 'old' ? 'active' : ''}" onclick="window.AuthModule.switchPwChangeMode('old')">原密码验证</button>
+                <button type="button" class="auth-pw-mode-btn ${authState.pwChangeMode === 'otp' ? 'active' : ''}" onclick="window.AuthModule.switchPwChangeMode('otp')">邮箱验证码验证</button>
+              </div>
+              ${authState.pwChangeMode === 'otp' ? `
+                <div class="auth-otp-row" style="margin-top:6px;">
+                  <input id="profOtpCode" type="text" inputmode="numeric" maxlength="6" placeholder="6 位邮箱验证码" />
+                  <button type="button" id="authSendOtpBtn" class="auth-otp-btn" ${authState.otpCooldown > 0 ? 'disabled' : ''} onclick="window.AuthModule.sendOtpCode('change_password')">${authState.otpCooldown > 0 ? `${authState.otpCooldown}s 后重发` : '获取验证码'}</button>
+                </div>
+              ` : `
+                <input id="profCurPw" type="password" placeholder="当前密码" autocomplete="current-password" style="margin-top:6px;" />
+              `}
+              <input id="profNewPw" type="password" minlength="${authState.minPasswordLength || 6}" placeholder="新密码（至少 ${authState.minPasswordLength || 6} 位）" autocomplete="new-password" style="margin-top:6px;" />
             </label>
             <div class="auth-btn-row">
               <button type="submit" class="auth-primary-btn" ${authState.busy ? 'disabled' : ''}>保存资料</button>
@@ -382,6 +491,7 @@ print(requests.get("${esc(apiBase)}/api/v1/auth/me", headers=hdr).json())</pre>
 
   function init() {
     renderHeaderBtn();
+    loadAuthConfig();
     restoreSession();
   }
 
@@ -395,6 +505,8 @@ print(requests.get("${esc(apiBase)}/api/v1/auth/me", headers=hdr).json())</pre>
     closeModal,
     switchGuestTab,
     switchUserTab,
+    switchPwChangeMode,
+    sendOtpCode,
     submitAuthForm,
     submitProfileUpdate,
     createApiKey,

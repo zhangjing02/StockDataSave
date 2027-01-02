@@ -361,6 +361,31 @@ class WorkspaceStore:
                 "CREATE INDEX IF NOT EXISTS idx_user_strategies_user ON user_strategies(user_id)",
                 "CREATE INDEX IF NOT EXISTS idx_user_strat_ver ON user_strategy_versions(strategy_id, version DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_strategy_reviews_user ON strategy_reviews(user_id, created_at DESC)",
+                """
+                CREATE TABLE IF NOT EXISTS user_favorites (
+                    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    symbol TEXT NOT NULL,
+                    market TEXT NOT NULL DEFAULT 'us_stock',
+                    display_name TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, symbol)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS email_otp_codes (
+                    id BIGSERIAL PRIMARY KEY,
+                    email TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL DEFAULT 5,
+                    consumed_at TEXT,
+                    created_at TEXT NOT NULL
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_favorites_user ON user_favorites(user_id, created_at DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_email_otp_lookup ON email_otp_codes(email, purpose, id DESC)",
             ]
             with self._lock, self._connect_pg() as conn:
                 with conn.cursor() as cur:
@@ -587,6 +612,27 @@ class WorkspaceStore:
                 CREATE INDEX IF NOT EXISTS idx_user_strategies_user ON user_strategies(user_id);
                 CREATE INDEX IF NOT EXISTS idx_user_strat_ver ON user_strategy_versions(strategy_id, version DESC);
                 CREATE INDEX IF NOT EXISTS idx_strategy_reviews_user ON strategy_reviews(user_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS user_favorites (
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    symbol TEXT NOT NULL,
+                    market TEXT NOT NULL DEFAULT 'us_stock',
+                    display_name TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, symbol)
+                );
+                CREATE TABLE IF NOT EXISTS email_otp_codes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    email TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL DEFAULT 5,
+                    consumed_at TEXT,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_favorites_user ON user_favorites(user_id, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_email_otp_lookup ON email_otp_codes(email, purpose, id DESC);
                 """
             )
             # Migrate existing legacy SQLite DBs safely if `user_id` column is missing
@@ -1984,3 +2030,113 @@ class WorkspaceStore:
             "DELETE FROM strategy_reviews WHERE id = ? AND user_id = ?",
             (int(review_id), int(user_id)),
         ) > 0
+
+    # ── Wave A: Cross-Market Favorites & Email OTP ───────────
+    def list_favorites(self, user_id: int) -> List[Dict[str, Any]]:
+        rows = self._fetchall(
+            "SELECT user_id, symbol, market, display_name, created_at FROM user_favorites WHERE user_id = ? ORDER BY created_at DESC, symbol ASC",
+            (int(user_id),),
+        )
+        return [dict(r) for r in rows]
+
+    def upsert_favorite(self, user_id: int, symbol: str, market: str = "us_stock", display_name: str = "") -> Dict[str, Any]:
+        uid = int(user_id)
+        sym = str(symbol).strip().upper()
+        mkt = str(market or "us_stock").strip().lower()
+        name = str(display_name or sym).strip()[:80]
+        now = _utc_now()
+        self._execute(
+            """
+            INSERT INTO user_favorites(user_id, symbol, market, display_name, created_at)
+            VALUES(?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, symbol) DO UPDATE SET
+                market = excluded.market,
+                display_name = excluded.display_name
+            """,
+            (uid, sym, mkt, name, now),
+        )
+        return {"user_id": uid, "symbol": sym, "market": mkt, "display_name": name, "created_at": now}
+
+    def delete_favorite(self, user_id: int, symbol: str) -> bool:
+        sym = str(symbol).strip().upper()
+        return self._execute(
+            "DELETE FROM user_favorites WHERE user_id = ? AND symbol = ?",
+            (int(user_id), sym),
+        ) > 0
+
+    def update_user_password_by_email(self, email: str, password_hash: str) -> Optional[Dict[str, Any]]:
+        em = str(email).strip().lower()
+        now = _utc_now()
+        rc = self._execute(
+            "UPDATE users SET password_hash = ?, updated_at = ? WHERE email = ?",
+            (password_hash, now, em),
+        )
+        if rc == 0:
+            return None
+        return self.get_user_by_email(em)
+
+    def latest_otp_created_at(self, email: str, purpose: str) -> Optional[str]:
+        row = self._fetchone(
+            "SELECT created_at FROM email_otp_codes WHERE email = ? AND purpose = ? ORDER BY id DESC LIMIT 1",
+            (str(email).strip().lower(), str(purpose).strip().lower()),
+        )
+        return str(row["created_at"]) if row and row.get("created_at") else None
+
+    def create_email_otp(self, email: str, purpose: str, code_hash: str, expires_at: str, max_attempts: int = 5) -> int:
+        now = _utc_now()
+        row = self._insert_returning(
+            """
+            INSERT INTO email_otp_codes(email, purpose, code_hash, expires_at, attempts, max_attempts, created_at)
+            VALUES(%s, %s, %s, %s, 0, %s, %s)
+            RETURNING id
+            """,
+            """
+            INSERT INTO email_otp_codes(email, purpose, code_hash, expires_at, attempts, max_attempts, created_at)
+            VALUES(?, ?, ?, ?, 0, ?, ?)
+            """,
+            (str(email).strip().lower(), str(purpose).strip().lower(), str(code_hash), str(expires_at), int(max_attempts), now),
+            "SELECT id FROM email_otp_codes WHERE id = ?",
+        )
+        return int(row["id"])
+
+    def verify_and_consume_otp(self, email: str, purpose: str, code_hash: str) -> Tuple[bool, str]:
+        import hmac as _hmac
+
+        em = str(email).strip().lower()
+        purp = str(purpose).strip().lower()
+        now = _utc_now()
+
+        def _tx(cur, _is_pg: bool) -> Tuple[bool, str]:
+            cur.execute(
+                self._fmt_sql(
+                    """
+                    SELECT * FROM email_otp_codes
+                    WHERE email = ? AND purpose = ? AND consumed_at IS NULL
+                    ORDER BY id DESC LIMIT 1
+                    """
+                ),
+                (em, purp),
+            )
+            row = cur.fetchone()
+            if not row:
+                return False, "请先获取邮箱验证码"
+            rec = dict(row)
+            if str(rec.get("expires_at") or "") < now:
+                return False, "验证码已过期，请重新获取"
+            attempts = int(rec.get("attempts") or 0)
+            max_att = int(rec.get("max_attempts") or 5)
+            if attempts >= max_att:
+                return False, "错误次数过多，请重新获取验证码"
+            if not _hmac.compare_digest(str(rec.get("code_hash") or ""), str(code_hash)):
+                cur.execute(
+                    self._fmt_sql("UPDATE email_otp_codes SET attempts = attempts + 1 WHERE id = ?"),
+                    (int(rec["id"]),),
+                )
+                return False, "验证码不正确"
+            cur.execute(
+                self._fmt_sql("UPDATE email_otp_codes SET consumed_at = ? WHERE id = ?"),
+                (now, int(rec["id"])),
+            )
+            return True, ""
+
+        return self._run_tx(_tx)

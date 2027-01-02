@@ -52,6 +52,7 @@
           <div id="sidebarPaneWatchlist" class="sidebar-tab-pane active">
             <div id="watchlistPanel" class="sidebar-watchlist">
               <div class="wl-tabs" id="wlTabs">
+                <button type="button" class="wl-tab wl-tab-fav" data-cat="favorites" onclick="switchWatchlistCategory('favorites')" title="只看收藏的美股、A股、ETF与加密">★ <span class="wl-tab-cnt" id="cnt-favorites">0</span></button>
                 <button type="button" class="wl-tab active" data-cat="stocks" onclick="switchWatchlistCategory('stocks')">美股 <span class="wl-tab-cnt" id="cnt-stocks">54</span></button>
                 <button type="button" class="wl-tab" data-cat="cn_stocks" onclick="switchWatchlistCategory('cn_stocks')">A股 <span class="wl-tab-cnt" id="cnt-cn_stocks">2</span></button>
                 <button type="button" class="wl-tab" data-cat="etfs" onclick="switchWatchlistCategory('etfs')">ETF <span class="wl-tab-cnt" id="cnt-etfs">11</span></button>
@@ -167,6 +168,9 @@
         <header class="main-header">
           <div class="header-left">
              <span id="headerSymbolName" class="header-ticker">Apple Inc. (AAPL)</span>
+             <button type="button" id="headerFavBtn" class="header-fav-btn" onclick="toggleFavorite(state.symbol)" title="收藏 / 取消收藏当前标的">
+               <i class="far fa-star"></i>
+             </button>
           </div>
           <div class="header-right">
             <span id="apiStatusPill" class="api-status-pill loading" onclick="switchMainTab('options')" style="cursor:pointer;" title="点击打开期权与数据湖监控中心">

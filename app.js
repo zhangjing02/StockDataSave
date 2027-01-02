@@ -147,6 +147,7 @@ function bootstrap() {
       }
     }).catch(() => {});
   }
+  initFavorites();
   if (window.LowerShadowModule && typeof window.LowerShadowModule.initRemoteData === 'function') {
     window.LowerShadowModule.initRemoteData();
   }
@@ -236,6 +237,91 @@ function onSearchInput(val) {
   }
 }
 
+// ── Cross-Market Favorites (Neon Postgres when logged in, localStorage guest) ──
+state.favorites = [];
+state.favSet = new Set();
+
+const GUEST_FAV_KEY = 'sds_guest_favorites';
+
+function inferMarketForSymbol(sym) {
+  const s = String(sym || '').toUpperCase();
+  if (s.endsWith('.SS') || s.endsWith('.SZ')) return 'cn_stock';
+  if (s.endsWith('-USD')) return 'crypto';
+  if ((CONFIG.etfs || []).includes(s)) return 'us_etf';
+  return 'us_stock';
+}
+
+function applyFavoritesList(list) {
+  state.favorites = Array.isArray(list) ? list : [];
+  state.favSet = new Set(state.favorites.map(f => String(f.symbol || '').toUpperCase()));
+  state.favorites.forEach(f => {
+    const s = String(f.symbol || '').toUpperCase();
+    if (f.display_name && !CONFIG.names[s]) CONFIG.names[s] = f.display_name;
+  });
+  const cntEl = document.getElementById('cnt-favorites');
+  if (cntEl) cntEl.textContent = String(state.favorites.length);
+  updateHeaderFavBtn();
+  renderWatchlist();
+}
+
+function updateHeaderFavBtn() {
+  const btn = document.getElementById('headerFavBtn');
+  if (!btn) return;
+  const active = state.favSet.has(String(state.symbol || '').toUpperCase());
+  btn.classList.toggle('active', active);
+  btn.innerHTML = `<i class="${active ? 'fas' : 'far'} fa-star"></i>`;
+  btn.title = active ? '取消收藏当前标的' : '收藏当前标的';
+}
+
+async function syncFavoritesFromBackend() {
+  const loggedIn = window.AuthModule && typeof window.AuthModule.isLoggedIn === 'function' && window.AuthModule.isLoggedIn();
+  if (loggedIn && window.QuantApi) {
+    const res = await window.QuantApi.requestDetailed('GET', '/api/v1/favorites');
+    if (res.ok && res.data && Array.isArray(res.data.favorites)) {
+      applyFavoritesList(res.data.favorites);
+      return;
+    }
+  }
+  try {
+    const raw = window.localStorage ? window.localStorage.getItem(GUEST_FAV_KEY) : '[]';
+    const parsed = JSON.parse(raw || '[]');
+    applyFavoritesList(Array.isArray(parsed) ? parsed : []);
+  } catch (_) {
+    applyFavoritesList([]);
+  }
+}
+
+async function toggleFavorite(sym, displayName, market) {
+  const s = String(sym || state.symbol || '').trim().toUpperCase();
+  if (!s) return;
+  const nm = String(displayName || CONFIG.names[s] || s).trim();
+  const mk = String(market || inferMarketForSymbol(s)).trim().toLowerCase();
+  const isFav = state.favSet.has(s);
+  const loggedIn = window.AuthModule && typeof window.AuthModule.isLoggedIn === 'function' && window.AuthModule.isLoggedIn();
+
+  if (loggedIn && window.QuantApi) {
+    const res = isFav
+      ? await window.QuantApi.requestDetailed('DELETE', `/api/v1/favorites/${encodeURIComponent(s)}`)
+      : await window.QuantApi.requestDetailed('POST', '/api/v1/favorites', { symbol: s, market: mk, display_name: nm });
+    if (res.ok && res.data && Array.isArray(res.data.favorites)) {
+      applyFavoritesList(res.data.favorites);
+    }
+  } else {
+    let next = state.favorites.slice();
+    if (isFav) next = next.filter(x => String(x.symbol).toUpperCase() !== s);
+    else next.unshift({ symbol: s, market: mk, display_name: nm, created_at: new Date().toISOString() });
+    try { window.localStorage.setItem(GUEST_FAV_KEY, JSON.stringify(next)); } catch (_) {}
+    applyFavoritesList(next);
+  }
+}
+
+function initFavorites() {
+  if (window.AuthModule && typeof window.AuthModule.onAuthChange === 'function') {
+    window.AuthModule.onAuthChange(() => { syncFavoritesFromBackend(); });
+  }
+  syncFavoritesFromBackend();
+}
+
 function appendUniverseSearchResults(data, query) {
   const dd = document.getElementById('searchDropdown');
   if (!dd || dd.style.display === 'none') return;
@@ -256,8 +342,10 @@ function appendUniverseSearchResults(data, query) {
   items.forEach(it => {
     const sym = String(it.symbol || '').toUpperCase();
     const nm = String(it.name || sym);
-    const mkt = MKT_BADGE_MAP[it.market] || it.market || '';
-    const pxStr = it.last_close != null ? `${it.market && it.market.startsWith('cn_') ? '¥' : '$'}${Number(it.last_close).toFixed(2)}` : '';
+    const mktKey = String(it.market || inferMarketForSymbol(sym));
+    const mkt = MKT_BADGE_MAP[mktKey] || mktKey;
+    const isFav = state.favSet.has(sym);
+    const pxStr = it.last_close != null ? `${mktKey.startsWith('cn_') ? '¥' : '$'}${Number(it.last_close).toFixed(2)}` : '';
     const item = document.createElement('div');
     item.className = 'search-item';
     item.onclick = () => {
@@ -267,13 +355,27 @@ function appendUniverseSearchResults(data, query) {
     item.innerHTML = `
       <div class="search-item-top">
         <span class="name">${sym}</span>
-        <span class="search-mkt-badge">${mkt}</span>
+        <div class="search-item-right">
+          <span class="search-mkt-badge">${mkt}</span>
+          <button type="button" class="search-star-btn ${isFav ? 'active' : ''}" title="${isFav ? '取消收藏' : '收藏'}"><i class="${isFav ? 'fas' : 'far'} fa-star"></i></button>
+        </div>
       </div>
       <div class="search-item-meta">
         <span class="sub">${nm}</span>
         ${pxStr ? `<span class="search-px">${pxStr}</span>` : ''}
       </div>
     `;
+    const starBtn = item.querySelector('.search-star-btn');
+    if (starBtn) {
+      starBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        toggleFavorite(sym, nm, mktKey).then(() => {
+          const nowFav = state.favSet.has(sym);
+          starBtn.classList.toggle('active', nowFav);
+          starBtn.innerHTML = `<i class="${nowFav ? 'fas' : 'far'} fa-star"></i>`;
+        });
+      };
+    }
     sec.appendChild(item);
   });
   dd.appendChild(sec);
@@ -411,6 +513,8 @@ function renderWatchlist() {
   if (cEtfs) cEtfs.textContent = String(etfs.length);
   const cCrypto = document.getElementById('cnt-crypto');
   if (cCrypto) cCrypto.textContent = String(crypto.length);
+  const cFav = document.getElementById('cnt-favorites');
+  if (cFav) cFav.textContent = String((state.favorites || []).length);
 
   document.querySelectorAll('#wlTabs .wl-tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.cat === state.wlCategory && !state.wlFilter);
@@ -419,18 +523,30 @@ function renderWatchlist() {
   const q = state.wlFilter;
   const items = [];
   if (q) {
+    const seen = new Set();
     [
+      { list: (state.favorites || []).map(f => String(f.symbol || '').toUpperCase()), tag: '收藏' },
       { list: stocks, tag: '美股' },
       { list: cnStocks, tag: 'A股' },
       { list: etfs, tag: 'ETF' },
       { list: crypto, tag: '加密' }
     ].forEach(group => {
       group.list.forEach(sym => {
-        const name = CONFIG.names[sym] || '';
+        if (seen.has(sym)) return;
+        const favObj = (state.favorites || []).find(f => String(f.symbol || '').toUpperCase() === sym);
+        const name = CONFIG.names[sym] || (favObj && favObj.display_name) || '';
         if (sym.toLowerCase().includes(q) || name.toLowerCase().includes(q)) {
+          seen.add(sym);
           items.push({ sym, name, tag: group.tag });
         }
       });
+    });
+  } else if (state.wlCategory === 'favorites') {
+    (state.favorites || []).forEach(f => {
+      const sym = String(f.symbol || '').toUpperCase();
+      const name = CONFIG.names[sym] || f.display_name || '';
+      const tag = MKT_BADGE_MAP[f.market] || (sym.endsWith('.SS') || sym.endsWith('.SZ') ? 'A股' : '美股');
+      items.push({ sym, name, tag });
     });
   } else {
     (CONFIG[state.wlCategory] || []).forEach(sym => {
@@ -440,7 +556,10 @@ function renderWatchlist() {
 
   container.innerHTML = '';
   if (items.length === 0) {
-    container.innerHTML = '<div class="wl-empty">无匹配标的</div>';
+    const tip = state.wlCategory === 'favorites' && !q
+      ? '暂无收藏标的，点击任意股票或顶部星标 ☆ 即可加入收藏。'
+      : '无匹配标的';
+    container.innerHTML = `<div class="wl-empty">${tip}</div>`;
     return;
   }
 
@@ -450,8 +569,9 @@ function renderWatchlist() {
     btn.type = 'button';
     btn.className = 'wl-item' + (sym === state.symbol ? ' active' : '');
     btn.dataset.symbol = sym;
+    const isFav = state.favSet.has(sym);
     btn.onclick = () => {
-      onSelectSymbol(sym);
+      onSelectSymbol(sym, name);
       if (state.mainTab === 'news') switchMainTab('chart');
     };
     const alertState = (window.LowerShadowModule && typeof window.LowerShadowModule.getSymbolAlertState === 'function')
@@ -467,8 +587,18 @@ function renderWatchlist() {
         <span class="wl-ticker">${sym}${alertBadge}</span>
         <span class="wl-name">${name}</span>
       </div>
-      ${tag ? `<span class="wl-cat-badge">${tag}</span>` : ''}
+      <div class="wl-right">
+        ${tag ? `<span class="wl-cat-badge">${tag}</span>` : ''}
+        <span class="wl-star-btn ${isFav ? 'active' : ''}" role="button" title="${isFav ? '取消收藏' : '收藏'}"><i class="${isFav ? 'fas' : 'far'} fa-star"></i></span>
+      </div>
     `;
+    const starEl = btn.querySelector('.wl-star-btn');
+    if (starEl) {
+      starEl.onclick = (ev) => {
+        ev.stopPropagation();
+        toggleFavorite(sym, name);
+      };
+    }
     container.appendChild(btn);
     if (sym === state.symbol) activeBtn = btn;
   });
@@ -485,7 +615,8 @@ function onSelectSymbol(sym, displayName) {
   if (displayName && !CONFIG.names[sym]) {
     CONFIG.names[sym] = displayName;
   }
-  if (!state.wlFilter) {
+  updateHeaderFavBtn();
+  if (!state.wlFilter && state.wlCategory !== 'favorites') {
     state.wlCategory = getSymbolCategory(sym);
   }
   renderWatchlist();
