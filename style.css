@@ -3426,3 +3426,71 @@ input:checked + .sl-slider:before { transform: translateX(16px); background-colo
   .pt-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pt-cfg-grid, .pt-cfg-grid.cols-3, .pt-cash-inputs { grid-template-columns: 1fr; }
 }
+
+/* ── Phase 2 compact polish (fits 1024x640 cleanly) ── */
+.pt-ticket { gap: 7px; padding: 11px 12px; }
+.pt-subtab { padding: 5px 9px; font-size: 11.5px; }
+
+/* ── Phase 3: Python Strategy IDE & Periodic Reviews ── */
+.strategy-ide-page { padding: 4px 2px 18px; overflow-y: auto; max-height: 100%; }
+.ide-page { display: flex; flex-direction: column; gap: 11px; }
+.ide-layout { display: grid; grid-template-columns: 235px minmax(0, 1fr); gap: 12px; align-items: start; }
+.ide-rail, .ide-main, .rev-history, .rev-card {
+  border-radius: 14px; border: 1px solid rgba(255,255,255,0.1); background: rgba(15,23,42,0.55); padding: 12px;
+}
+.ide-rail-head { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; font-weight: 700; color: #cbd5e1; margin-bottom: 7px; }
+.ide-rail-head h4 { margin: 0; font-size: 12.5px; color: #e2e8f0; }
+.ide-list { display: flex; flex-direction: column; gap: 6px; }
+.ide-item, .ide-saved-btn {
+  width: 100%; text-align: left; padding: 7px 9px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03);
+  color: #e2e8f0; cursor: pointer; display: flex; flex-direction: column; gap: 2px;
+}
+.ide-item:hover, .ide-saved-btn:hover { border-color: rgba(0,245,212,0.45); background: rgba(0,245,212,0.07); }
+.ide-item strong, .ide-saved-btn strong { font-size: 12px; }
+.ide-item span, .ide-saved-btn span { font-size: 10.5px; color: #94a3b8; font-family: ui-monospace, monospace; }
+.ide-saved-row { display: flex; gap: 4px; align-items: stretch; }
+.ide-saved-row.active .ide-saved-btn { border-color: rgba(0,245,212,0.55); background: rgba(0,245,212,0.12); }
+.ide-ver { font-style: normal; font-size: 10px; color: #00f5d4; background: rgba(0,245,212,0.14); padding: 1px 5px; border-radius: 4px; margin-left: 4px; }
+.ide-del-btn {
+  width: 24px; border-radius: 7px; border: 1px solid rgba(244,63,94,0.3); background: rgba(244,63,94,0.08);
+  color: #fda4af; cursor: pointer; font-size: 13px;
+}
+.ide-ver-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.ide-main { display: flex; flex-direction: column; gap: 9px; }
+.ide-meta-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+.ide-meta-grid label, .ide-desc-label, .rev-controls label { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #94a3b8; }
+.ide-meta-grid input, .ide-desc-label input, .rev-controls input, .rev-controls select, .ide-select {
+  padding: 6px 8px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.14);
+  background: rgba(2,6,23,0.78); color: #f8fafc; font-size: 12px; outline: none;
+}
+.ide-editor-wrap { border-radius: 10px; overflow: hidden; border: 1px solid rgba(255,255,255,0.14); }
+.ide-editor-wrap .CodeMirror { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; }
+.ide-textarea {
+  width: 100%; min-height: 240px; padding: 10px; border: none; outline: none; resize: vertical;
+  background: #0b1120; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.5;
+}
+.ide-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ide-toolbar-left, .ide-toolbar-right { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.ide-val { padding: 8px 11px; border-radius: 9px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+.ide-val.ok { background: rgba(0,245,212,0.1); border: 1px solid rgba(0,245,212,0.4); color: #99f6e4; }
+.ide-val.err { background: rgba(244,63,94,0.12); border: 1px solid rgba(244,63,94,0.45); color: #fecdd3; }
+.ide-val ul { margin: 2px 0 0 18px; }
+.ide-bt-panel { display: flex; flex-direction: column; gap: 8px; }
+.ide-bt-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ide-console { font-size: 11px; color: #94a3b8; background: rgba(2,6,23,0.55); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 7px 10px; }
+.rev-controls { display: grid; grid-template-columns: 1.2fr 1.1fr 1fr 1fr auto; gap: 8px; align-items: end; padding: 11px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.09); background: rgba(15,23,42,0.5); }
+.rev-layout { display: grid; grid-template-columns: 235px minmax(0, 1fr); gap: 12px; align-items: start; }
+.rev-history { display: flex; flex-direction: column; gap: 6px; }
+.rev-history h4 { margin: 0 0 4px; font-size: 12px; color: #cbd5e1; }
+.rev-detail { display: flex; flex-direction: column; gap: 10px; }
+.rev-card h4 { margin: 0 0 7px; font-size: 12.5px; color: #e2e8f0; }
+.rev-findings { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #e2e8f0; }
+.rev-findings li.good strong { color: #34d399; }
+.rev-findings li.warn strong { color: #fbbf24; }
+.rev-findings li.info strong { color: #7dd3fc; }
+.rev-notes { width: 100%; min-height: 80px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); background: rgba(2,6,23,0.75); color: #f8fafc; font-size: 12px; resize: vertical; }
+@media (max-width: 1180px) {
+  .ide-layout, .rev-layout { grid-template-columns: 1fr; }
+  .ide-meta-grid, .ide-bt-kpis, .rev-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

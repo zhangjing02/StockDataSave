@@ -193,9 +193,10 @@
     }
   }
 
-  function openTradeTicket(sym, side) {
+  function openTradeTicket(sym, side, strategyId) {
     if (sym) setActiveSymbol(sym);
     if (side === 'buy' || side === 'sell') st.side = side;
+    if (strategyId) st.strategyId = String(strategyId).trim().slice(0, 60);
     if (isLoggedIn()) {
       refreshAccount(true);
     } else {

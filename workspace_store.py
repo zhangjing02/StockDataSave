@@ -309,6 +309,58 @@ class WorkspaceStore:
                 "CREATE INDEX IF NOT EXISTS idx_paper_orders_acct ON paper_orders(account_id, id DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_paper_fills_acct ON paper_fills(account_id, id DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_paper_ledger_acct ON paper_cash_ledger(account_id, id DESC)",
+                """
+                CREATE TABLE IF NOT EXISTS user_strategies (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    slug TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    code TEXT NOT NULL,
+                    params_json TEXT NOT NULL DEFAULT '{}',
+                    entrypoint TEXT NOT NULL DEFAULT 'generate_signals',
+                    ast_hash TEXT NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 1,
+                    compile_status TEXT NOT NULL DEFAULT 'passed',
+                    last_smoke_ms DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                    last_signal_summary_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(user_id, slug)
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS user_strategy_versions (
+                    id BIGSERIAL PRIMARY KEY,
+                    strategy_id BIGINT NOT NULL REFERENCES user_strategies(id) ON DELETE CASCADE,
+                    user_id BIGINT NOT NULL,
+                    version INTEGER NOT NULL,
+                    code TEXT NOT NULL,
+                    params_json TEXT NOT NULL DEFAULT '{}',
+                    ast_hash TEXT NOT NULL,
+                    commit_note TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS strategy_reviews (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    strategy_id TEXT NOT NULL,
+                    period_type TEXT NOT NULL,
+                    start_date TEXT NOT NULL,
+                    end_date TEXT NOT NULL,
+                    metrics_json TEXT NOT NULL,
+                    regime_json TEXT NOT NULL,
+                    findings_json TEXT NOT NULL,
+                    user_notes TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_user_strategies_user ON user_strategies(user_id)",
+                "CREATE INDEX IF NOT EXISTS idx_user_strat_ver ON user_strategy_versions(strategy_id, version DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_strategy_reviews_user ON strategy_reviews(user_id, created_at DESC)",
             ]
             with self._lock, self._connect_pg() as conn:
                 with conn.cursor() as cur:
@@ -489,6 +541,52 @@ class WorkspaceStore:
                 CREATE INDEX IF NOT EXISTS idx_paper_orders_acct ON paper_orders(account_id, id DESC);
                 CREATE INDEX IF NOT EXISTS idx_paper_fills_acct ON paper_fills(account_id, id DESC);
                 CREATE INDEX IF NOT EXISTS idx_paper_ledger_acct ON paper_cash_ledger(account_id, id DESC);
+                CREATE TABLE IF NOT EXISTS user_strategies (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    slug TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    code TEXT NOT NULL,
+                    params_json TEXT NOT NULL DEFAULT '{}',
+                    entrypoint TEXT NOT NULL DEFAULT 'generate_signals',
+                    ast_hash TEXT NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 1,
+                    compile_status TEXT NOT NULL DEFAULT 'passed',
+                    last_smoke_ms REAL NOT NULL DEFAULT 0.0,
+                    last_signal_summary_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(user_id, slug)
+                );
+                CREATE TABLE IF NOT EXISTS user_strategy_versions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    strategy_id INTEGER NOT NULL REFERENCES user_strategies(id) ON DELETE CASCADE,
+                    user_id INTEGER NOT NULL,
+                    version INTEGER NOT NULL,
+                    code TEXT NOT NULL,
+                    params_json TEXT NOT NULL DEFAULT '{}',
+                    ast_hash TEXT NOT NULL,
+                    commit_note TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS strategy_reviews (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    strategy_id TEXT NOT NULL,
+                    period_type TEXT NOT NULL,
+                    start_date TEXT NOT NULL,
+                    end_date TEXT NOT NULL,
+                    metrics_json TEXT NOT NULL,
+                    regime_json TEXT NOT NULL,
+                    findings_json TEXT NOT NULL,
+                    user_notes TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_user_strategies_user ON user_strategies(user_id);
+                CREATE INDEX IF NOT EXISTS idx_user_strat_ver ON user_strategy_versions(strategy_id, version DESC);
+                CREATE INDEX IF NOT EXISTS idx_strategy_reviews_user ON strategy_reviews(user_id, created_at DESC);
                 """
             )
             # Migrate existing legacy SQLite DBs safely if `user_id` column is missing
@@ -1598,3 +1696,291 @@ class WorkspaceStore:
             (int(user_id), max(1, min(1000, int(limit)))),
         )
         return rows
+
+    # ── Phase 3: Versioned User Python Strategies & Reviews ──
+    @staticmethod
+    def _decode_user_strategy(row: Dict[str, Any]) -> Dict[str, Any]:
+        out = dict(row)
+        out["id"] = int(out["id"])
+        out["user_id"] = int(out["user_id"])
+        out["version"] = int(out["version"])
+        out["last_smoke_ms"] = float(out.get("last_smoke_ms") or 0.0)
+        out["params"] = json.loads(out.pop("params_json") or "{}")
+        out["last_signal_summary"] = json.loads(out.pop("last_signal_summary_json") or "{}")
+        return out
+
+    @staticmethod
+    def _decode_strategy_review(row: Dict[str, Any]) -> Dict[str, Any]:
+        out = dict(row)
+        out["id"] = int(out["id"])
+        out["user_id"] = int(out["user_id"])
+        out["metrics"] = json.loads(out.pop("metrics_json") or "{}")
+        out["regime"] = json.loads(out.pop("regime_json") or "{}")
+        out["findings"] = json.loads(out.pop("findings_json") or "[]")
+        return out
+
+    def list_all_active_user_ids(self) -> List[int]:
+        rows = self._fetchall("SELECT id FROM users WHERE is_active = 1 ORDER BY id ASC")
+        return [int(r["id"]) for r in rows]
+
+    def list_user_strategies(self, user_id: int) -> List[Dict[str, Any]]:
+        rows = self._fetchall(
+            "SELECT * FROM user_strategies WHERE user_id = ? ORDER BY updated_at DESC, id DESC",
+            (int(user_id),),
+        )
+        return [self._decode_user_strategy(r) for r in rows]
+
+    def get_user_strategy(self, user_id: int, strat_id: int, include_versions: bool = True) -> Optional[Dict[str, Any]]:
+        row = self._fetchone(
+            "SELECT * FROM user_strategies WHERE id = ? AND user_id = ?",
+            (int(strat_id), int(user_id)),
+        )
+        if not row:
+            return None
+        strat = self._decode_user_strategy(row)
+        if include_versions:
+            vers = self._fetchall(
+                """
+                SELECT id, strategy_id, version, code, params_json, ast_hash, commit_note, created_at
+                FROM user_strategy_versions
+                WHERE strategy_id = ? AND user_id = ?
+                ORDER BY version DESC
+                """,
+                (int(strat_id), int(user_id)),
+            )
+            strat["versions"] = [
+                {
+                    **dict(v),
+                    "id": int(v["id"]),
+                    "strategy_id": int(v["strategy_id"]),
+                    "version": int(v["version"]),
+                    "params": json.loads(v.get("params_json") or "{}"),
+                }
+                for v in vers
+            ]
+            for v in strat["versions"]:
+                v.pop("params_json", None)
+        return strat
+
+    def create_user_strategy_tx(
+        self,
+        user_id: int,
+        slug: str,
+        name: str,
+        description: str,
+        code: str,
+        params: Dict[str, Any],
+        validation_res: Dict[str, Any],
+        commit_note: str = "Initial version",
+    ) -> Dict[str, Any]:
+        uid = int(user_id)
+        now = _utc_now()
+        params_json = json.dumps(params or {}, ensure_ascii=False)
+        sig_sum_json = json.dumps(validation_res.get("signal_counts") or {}, ensure_ascii=False)
+        ast_hash = str(validation_res.get("ast_hash") or "")
+        entry = str(validation_res.get("entrypoint") or "generate_signals")
+        smoke_ms = float(validation_res.get("runtime_ms") or 0.0)
+
+        def _tx(cur, is_pg: bool) -> Dict[str, Any]:
+            srow = self._exec_returning_cur(
+                cur,
+                is_pg,
+                """
+                INSERT INTO user_strategies(
+                    user_id, slug, name, description, code, params_json, entrypoint,
+                    ast_hash, version, compile_status, last_smoke_ms, last_signal_summary_json,
+                    created_at, updated_at
+                )
+                VALUES(%s, %s, %s, %s, %s, %s, %s, %s, 1, 'passed', %s, %s, %s, %s)
+                RETURNING *
+                """,
+                """
+                INSERT INTO user_strategies(
+                    user_id, slug, name, description, code, params_json, entrypoint,
+                    ast_hash, version, compile_status, last_smoke_ms, last_signal_summary_json,
+                    created_at, updated_at
+                )
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, 1, 'passed', ?, ?, ?, ?)
+                """,
+                (
+                    uid,
+                    str(slug).strip(),
+                    str(name).strip(),
+                    str(description or "").strip(),
+                    str(code),
+                    params_json,
+                    entry,
+                    ast_hash,
+                    smoke_ms,
+                    sig_sum_json,
+                    now,
+                    now,
+                ),
+                "SELECT * FROM user_strategies WHERE id = ?",
+            )
+            sid = int(srow["id"])
+            cur.execute(
+                self._fmt_sql(
+                    """
+                    INSERT INTO user_strategy_versions(strategy_id, user_id, version, code, params_json, ast_hash, commit_note, created_at)
+                    VALUES(?, ?, 1, ?, ?, ?, ?, ?)
+                    """
+                ),
+                (sid, uid, str(code), params_json, ast_hash, str(commit_note or "Initial version")[:160], now),
+            )
+            return srow
+
+        created = self._decode_user_strategy(self._run_tx(_tx))
+        return self.get_user_strategy(uid, created["id"], include_versions=True) or created
+
+    def update_user_strategy_tx(
+        self,
+        user_id: int,
+        strat_id: int,
+        name: Optional[str],
+        description: Optional[str],
+        code: str,
+        params: Dict[str, Any],
+        validation_res: Dict[str, Any],
+        commit_note: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        uid = int(user_id)
+        sid = int(strat_id)
+        now = _utc_now()
+        params_json = json.dumps(params or {}, ensure_ascii=False)
+        sig_sum_json = json.dumps(validation_res.get("signal_counts") or {}, ensure_ascii=False)
+        ast_hash = str(validation_res.get("ast_hash") or "")
+        entry = str(validation_res.get("entrypoint") or "generate_signals")
+        smoke_ms = float(validation_res.get("runtime_ms") or 0.0)
+
+        def _tx(cur, _is_pg: bool) -> Optional[Dict[str, Any]]:
+            cur.execute(self._fmt_sql("SELECT * FROM user_strategies WHERE id = ? AND user_id = ?"), (sid, uid))
+            row = cur.fetchone()
+            if not row:
+                return None
+            existing = dict(row)
+            new_ver = int(existing["version"]) + 1
+            new_name = str(name).strip() if name is not None and str(name).strip() else str(existing["name"])
+            new_desc = str(description).strip() if description is not None else str(existing.get("description") or "")
+            cur.execute(
+                self._fmt_sql(
+                    """
+                    UPDATE user_strategies
+                    SET name = ?, description = ?, code = ?, params_json = ?, entrypoint = ?,
+                        ast_hash = ?, version = ?, compile_status = 'passed', last_smoke_ms = ?,
+                        last_signal_summary_json = ?, updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """
+                ),
+                (new_name, new_desc, str(code), params_json, entry, ast_hash, new_ver, smoke_ms, sig_sum_json, now, sid, uid),
+            )
+            cur.execute(
+                self._fmt_sql(
+                    """
+                    INSERT INTO user_strategy_versions(strategy_id, user_id, version, code, params_json, ast_hash, commit_note, created_at)
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                    """
+                ),
+                (sid, uid, new_ver, str(code), params_json, ast_hash, str(commit_note or f"v{new_ver}")[:160], now),
+            )
+            cur.execute(self._fmt_sql("SELECT * FROM user_strategies WHERE id = ?"), (sid,))
+            return dict(cur.fetchone())
+
+        updated = self._run_tx(_tx)
+        if not updated:
+            return None
+        return self.get_user_strategy(uid, sid, include_versions=True)
+
+    def delete_user_strategy(self, user_id: int, strat_id: int) -> bool:
+        return self._execute(
+            "DELETE FROM user_strategies WHERE id = ? AND user_id = ?",
+            (int(strat_id), int(user_id)),
+        ) > 0
+
+    def create_strategy_review(
+        self,
+        user_id: int,
+        strategy_id: str,
+        period_type: str,
+        start_date: str,
+        end_date: str,
+        metrics: Dict[str, Any],
+        regime: Dict[str, Any],
+        findings: List[Dict[str, str]],
+        user_notes: str = "",
+    ) -> Dict[str, Any]:
+        now = _utc_now()
+        row = self._insert_returning(
+            """
+            INSERT INTO strategy_reviews(
+                user_id, strategy_id, period_type, start_date, end_date,
+                metrics_json, regime_json, findings_json, user_notes, created_at, updated_at
+            )
+            VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING *
+            """,
+            """
+            INSERT INTO strategy_reviews(
+                user_id, strategy_id, period_type, start_date, end_date,
+                metrics_json, regime_json, findings_json, user_notes, created_at, updated_at
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(user_id),
+                str(strategy_id),
+                str(period_type),
+                str(start_date)[:10],
+                str(end_date)[:10],
+                json.dumps(metrics or {}, ensure_ascii=False),
+                json.dumps(regime or {}, ensure_ascii=False),
+                json.dumps(findings or [], ensure_ascii=False),
+                str(user_notes or ""),
+                now,
+                now,
+            ),
+            "SELECT * FROM strategy_reviews WHERE id = ?",
+        )
+        return self._decode_strategy_review(row)
+
+    def list_strategy_reviews(
+        self,
+        user_id: int,
+        strategy_id: Optional[str] = None,
+        period_type: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["user_id = ?"]
+        args: List[Any] = [int(user_id)]
+        if strategy_id:
+            clauses.append("strategy_id = ?")
+            args.append(str(strategy_id).strip())
+        if period_type:
+            clauses.append("period_type = ?")
+            args.append(str(period_type).strip())
+        args.append(max(1, min(200, int(limit))))
+        rows = self._fetchall(
+            f"SELECT * FROM strategy_reviews WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ?",
+            tuple(args),
+        )
+        return [self._decode_strategy_review(r) for r in rows]
+
+    def update_strategy_review_notes(self, user_id: int, review_id: int, user_notes: str) -> Optional[Dict[str, Any]]:
+        now = _utc_now()
+        rc = self._execute(
+            "UPDATE strategy_reviews SET user_notes = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+            (str(user_notes or "")[:4000], now, int(review_id), int(user_id)),
+        )
+        if rc == 0:
+            return None
+        row = self._fetchone(
+            "SELECT * FROM strategy_reviews WHERE id = ? AND user_id = ?",
+            (int(review_id), int(user_id)),
+        )
+        return self._decode_strategy_review(row) if row else None
+
+    def delete_strategy_review(self, user_id: int, review_id: int) -> bool:
+        return self._execute(
+            "DELETE FROM strategy_reviews WHERE id = ? AND user_id = ?",
+            (int(review_id), int(user_id)),
+        ) > 0

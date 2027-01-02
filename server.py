@@ -28,6 +28,8 @@ if SCRIPT_DIR not in sys.path:
 import auth_utils as auth
 import paper_engine as pe
 import r2_storage as r2s
+import strategy_review as srev
+import strategy_sandbox as sbox
 import sync_r2_lake as r2sync
 from workspace_store import WorkspaceStore
 
@@ -2277,6 +2279,235 @@ async def api_v1_paper_mark_to_market(request: Request):
         },
         source=store.backend_name,
     )
+
+
+# ── /api/v1/ Python Strategy IDE & Periodic Reviews (Phase 3) ──
+
+def _normalize_slug(raw: str, fallback: str = "") -> str:
+    import re
+    base = str(raw or fallback or "").strip().lower()
+    base = re.sub(r"[^a-z0-9_-]+", "_", base).strip("_")
+    return base[:50] or "custom_strategy"
+
+
+@app.get("/api/v1/strategies/templates")
+async def api_v1_strategy_templates():
+    return _ok({"templates": sbox.STARTER_TEMPLATES}, source="sandbox")
+
+
+@app.post("/api/v1/strategies/validate")
+async def api_v1_strategy_validate(request: Request):
+    require_user(request)
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    code = str(body.get("code") or "")
+    params = body.get("params") if isinstance(body.get("params"), dict) else {}
+    res = sbox.validate_strategy_code(code, params=params, timeout_sec=4.0)
+    return _ok(res, source="sandbox")
+
+
+@app.get("/api/v1/strategies")
+async def api_v1_list_user_strategies(request: Request):
+    user = require_user(request)
+    return _ok({"strategies": store.list_user_strategies(int(user["id"]))}, source=store.backend_name)
+
+
+@app.get("/api/v1/strategies/{strat_id}")
+async def api_v1_get_user_strategy(strat_id: int, request: Request):
+    user = require_user(request)
+    item = store.get_user_strategy(int(user["id"]), strat_id, include_versions=True)
+    if not item:
+        return _err("策略不存在", status_code=404)
+    return _ok({"strategy": item}, source=store.backend_name)
+
+
+@app.post("/api/v1/strategies")
+async def api_v1_create_user_strategy(request: Request):
+    user = require_user(request)
+    uid = int(user["id"])
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    name = str(body.get("name") or "").strip()[:80]
+    code = str(body.get("code") or "")
+    description = str(body.get("description") or "").strip()[:400]
+    params = body.get("params") if isinstance(body.get("params"), dict) else {}
+    commit_note = str(body.get("commit_note") or "Initial version").strip()[:160]
+    if not name:
+        return _err("请输入策略名称", status_code=400)
+    slug = _normalize_slug(body.get("slug"), fallback=name)
+
+    val_res = sbox.validate_strategy_code(code, params=params, timeout_sec=4.0)
+    if not val_res.get("ok"):
+        return JSONResponse(
+            status_code=422,
+            content=_clean_json_val({
+                "ok": False,
+                "error": "策略未通过编译或安全冒烟校验，未保存到云端",
+                "validation": val_res,
+                "meta": {"ts": _utc_iso()},
+            }),
+        )
+
+    try:
+        saved = store.create_user_strategy_tx(
+            user_id=uid,
+            slug=slug,
+            name=name,
+            description=description,
+            code=code,
+            params=params,
+            validation_res=val_res,
+            commit_note=commit_note,
+        )
+    except Exception as exc:
+        msg = str(exc)
+        if "unique" in msg.lower() or "duplicate" in msg.lower():
+            return _err(f"策略标识 '{slug}' 已存在，请更换标识或在原策略上保存新版本", status_code=409)
+        return _err(f"保存策略失败: {msg[:180]}", status_code=500)
+    return _ok({"strategy": saved, "validation": val_res}, source=store.backend_name, status_code=201)
+
+
+@app.put("/api/v1/strategies/{strat_id}")
+async def api_v1_update_user_strategy(strat_id: int, request: Request):
+    user = require_user(request)
+    uid = int(user["id"])
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    existing = store.get_user_strategy(uid, strat_id, include_versions=False)
+    if not existing:
+        return _err("策略不存在", status_code=404)
+
+    name = str(body.get("name")).strip()[:80] if body.get("name") is not None else None
+    description = str(body.get("description")).strip()[:400] if body.get("description") is not None else None
+    code = str(body.get("code") if body.get("code") is not None else existing["code"])
+    params = body.get("params") if isinstance(body.get("params"), dict) else existing.get("params") or {}
+    commit_note = str(body.get("commit_note") or "").strip()[:160]
+
+    val_res = sbox.validate_strategy_code(code, params=params, timeout_sec=4.0)
+    if not val_res.get("ok"):
+        return JSONResponse(
+            status_code=422,
+            content=_clean_json_val({
+                "ok": False,
+                "error": "新版本未通过编译或安全冒烟校验，原版本已保留",
+                "validation": val_res,
+                "meta": {"ts": _utc_iso()},
+            }),
+        )
+
+    updated = store.update_user_strategy_tx(
+        user_id=uid,
+        strat_id=strat_id,
+        name=name,
+        description=description,
+        code=code,
+        params=params,
+        validation_res=val_res,
+        commit_note=commit_note,
+    )
+    if not updated:
+        return _err("策略不存在", status_code=404)
+    return _ok({"strategy": updated, "validation": val_res}, source=store.backend_name)
+
+
+@app.delete("/api/v1/strategies/{strat_id}")
+async def api_v1_delete_user_strategy(strat_id: int, request: Request):
+    user = require_user(request)
+    if not store.delete_user_strategy(int(user["id"]), strat_id):
+        return _err("策略不存在", status_code=404)
+    return _ok({"deleted": strat_id}, source=store.backend_name)
+
+
+@app.post("/api/v1/reviews/generate")
+async def api_v1_generate_review(request: Request):
+    from datetime import timedelta
+    user = require_user(request)
+    uid = int(user["id"])
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+
+    strategy_id = str(body.get("strategy_id") or "all").strip() or "all"
+    period_type = str(body.get("period_type") or "weekly").strip().lower()
+    save = bool(body.get("save", True))
+    today = _utc_iso()[:10]
+    if period_type == "weekly":
+        end_date = str(body.get("end_date") or today)[:10]
+        start_date = str(body.get("start_date") or (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d"))[:10]
+    elif period_type == "monthly":
+        end_date = str(body.get("end_date") or today)[:10]
+        start_date = str(body.get("start_date") or (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d"))[:10]
+    else:
+        period_type = "custom"
+        end_date = str(body.get("end_date") or today)[:10]
+        start_date = str(body.get("start_date") or (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d"))[:10]
+
+    fills = store.list_paper_fills(uid, limit=500)
+    orders = store.list_paper_orders(uid, limit=500)
+    snaps = store.list_paper_equity_snapshots(uid, limit=365)
+    macro_doc, _ = r2.get_json("macro/latest_macro.json") if r2.is_configured() else (None, "none")
+    fred_rows, _ = r2.get_parquet_rows("macro/fred_daily.parquet") if r2.is_configured() else (None, "none")
+
+    rep = srev.build_strategy_review(
+        strategy_id=strategy_id,
+        period_type=period_type,
+        start_date=start_date,
+        end_date=end_date,
+        fills=fills,
+        orders=orders,
+        snapshots=snaps,
+        macro_doc=macro_doc,
+        fred_rows=fred_rows,
+    )
+    if save:
+        saved = store.create_strategy_review(
+            user_id=uid,
+            strategy_id=rep["strategy_id"],
+            period_type=rep["period_type"],
+            start_date=rep["start_date"],
+            end_date=rep["end_date"],
+            metrics=rep["metrics"],
+            regime=rep["regime"],
+            findings=rep["findings"],
+            user_notes=str(body.get("user_notes") or ""),
+        )
+        return _ok({"review": saved}, source=store.backend_name, status_code=201)
+    return _ok({"review": rep}, source=store.backend_name)
+
+
+@app.get("/api/v1/reviews")
+async def api_v1_list_reviews(
+    request: Request,
+    strategy_id: Optional[str] = Query(None),
+    period_type: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+):
+    user = require_user(request)
+    rows = store.list_strategy_reviews(int(user["id"]), strategy_id=strategy_id, period_type=period_type, limit=limit)
+    return _ok({"reviews": rows}, source=store.backend_name)
+
+
+@app.patch("/api/v1/reviews/{review_id}")
+async def api_v1_update_review(review_id: int, request: Request):
+    user = require_user(request)
+    body = await request.json()
+    if not isinstance(body, dict):
+        return _err("Invalid JSON body", status_code=400)
+    updated = store.update_strategy_review_notes(int(user["id"]), review_id, str(body.get("user_notes") or ""))
+    if not updated:
+        return _err("复盘报告不存在", status_code=404)
+    return _ok({"review": updated}, source=store.backend_name)
+
+
+@app.delete("/api/v1/reviews/{review_id}")
+async def api_v1_delete_review(review_id: int, request: Request):
+    user = require_user(request)
+    if not store.delete_strategy_review(int(user["id"]), review_id):
+        return _err("复盘报告不存在", status_code=404)
+    return _ok({"deleted": review_id}, source=store.backend_name)
 
 
 # ── Legacy Compatibility (/api/run_strategy) ─────────────────

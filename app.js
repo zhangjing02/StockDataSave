@@ -438,15 +438,18 @@ function onSelectSymbol(sym) {
   if (window.PaperTradingModule && typeof window.PaperTradingModule.setActiveSymbol === 'function') {
     window.PaperTradingModule.setActiveSymbol(sym);
   }
+  if (window.StrategyIdeModule && typeof window.StrategyIdeModule.setActiveSymbol === 'function') {
+    window.StrategyIdeModule.setActiveSymbol(sym);
+  }
   
   loadChartData(state.symbol, state.tf);
 }
 
-function openPaperTrade(sym, side) {
+function openPaperTrade(sym, side, strategyId) {
   const target = sym || state.symbol;
   switchMainTab('paper');
   if (window.PaperTradingModule && typeof window.PaperTradingModule.openTradeTicket === 'function') {
-    window.PaperTradingModule.openTradeTicket(target, side || 'buy');
+    window.PaperTradingModule.openTradeTicket(target, side || 'buy', strategyId);
   }
 }
 
@@ -471,6 +474,10 @@ function switchMainTab(tabId) {
   } else if (tabId === 'paper') {
     if (window.PaperTradingModule) {
       window.PaperTradingModule.ensureSymbolSynced(state.symbol);
+    }
+  } else if (tabId === 'lab') {
+    if (window.StrategyIdeModule) {
+      window.StrategyIdeModule.ensureSymbolSynced(state.symbol);
     }
   } else if (tabId === 'lowerShadow') {
     if (window.LowerShadowModule) {

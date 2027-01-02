@@ -14,6 +14,11 @@
   <script src="https://cdn.jsdelivr.net/pyodide/v0.24.1/full/pyodide.js"></script>
   <!-- Marked.js for News Markdown Rendering -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <!-- CodeMirror 5 for Python Strategy IDE (graceful textarea fallback if offline) -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/material-darker.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
 </head>
 <body>
   <div class="app-background">
@@ -289,42 +294,8 @@
           <!-- Paper Trading Tab (Phase 2) -->
           <div id="tabPaper" class="chart-tab-content paper-trading-page" style="display:none;"></div>
 
-          <!-- Strategy Lab Tab (New) -->
-          <div id="tabLab" class="chart-tab-content" style="display:none;">
-            <div class="lab-container">
-              <div class="lab-editor-side">
-                <div class="editor-header">
-                  <span><i class="fab fa-python"></i> Python 策略编辑器</span>
-                  <div class="editor-actions">
-                    <button class="btn btn-sm btn-outline" onclick="loadExample('ma')">示例: MA</button>
-                    <button class="btn btn-sm btn-primary" id="runPythonBtn" onclick="runCustomPython()">
-                      <i class="fas fa-play"></i> 执行脚本
-                    </button>
-                  </div>
-                </div>
-                <div id="pythonEditor" class="code-editor"># 写下你的 Python 策略或指标脚本
-# 系统会自动注入当前标的的历史数据为 'df' (pandas.DataFrame)
-import pandas as pd
-import numpy as np
-
-def on_calculate(df):
-    # 计算一个 20 日均线
-    df['SMA_20'] = df['Close'].rolling(window=20).mean()
-    # 返回要在图表上显示的系列 (名称, 类型, 数据列)
-    return [
-        {"name": "My_SMA", "type": "line", "color": "#00F5D4", "data": df['SMA_20'].tolist()}
-    ]
-
-# 脚本入口
-results = on_calculate(df)
-</div>
-              </div>
-              <div class="lab-console-side">
-                <div class="console-header">输出控制台</div>
-                <div id="labConsole" class="console-output">正在等待执行...</div>
-              </div>
-            </div>
-          </div>
+          <!-- Strategy Lab Tab (Phase 3 Python IDE + Reviews) -->
+          <div id="tabLab" class="chart-tab-content strategy-ide-page" style="display:none;"></div>
 
           <!-- Strategy Config Page -->
           <div id="tabStrategy" class="chart-tab-content strategy-page" style="display:none;">
@@ -436,6 +407,7 @@ results = on_calculate(df)
   <script src="api_client.js"></script>
   <script src="auth_client.js"></script>
   <script src="paper_trading.js"></script>
+  <script src="strategy_ide.js"></script>
   <script src="sector_comparison.js"></script>
   <script src="lower_shadow_strategy.js"></script>
   <script src="strategy_eval.js"></script>
