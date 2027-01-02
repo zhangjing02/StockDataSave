@@ -16,6 +16,7 @@ import gc
 import json
 import os
 import sys
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
@@ -91,6 +92,41 @@ def _load_databento_client(api_key: str):
     except ImportError as exc:
         raise RuntimeError("databento SDK not installed. Run: pip install databento") from exc
     return db.Historical(api_key)
+
+
+def _fetch_range_df_with_retry(
+    db_client: Any,
+    *,
+    dataset: str,
+    symbol: str,
+    schema: str,
+    start: str,
+    end: str,
+    max_attempts: int = 4,
+) -> pd.DataFrame:
+    last_exc: Optional[Exception] = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            data = db_client.timeseries.get_range(
+                dataset=dataset,
+                symbols=[symbol],
+                stype_in="raw_symbol",
+                schema=schema,
+                start=start,
+                end=end,
+            )
+            df = data.to_df()
+            del data
+            return df
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc)
+            if attempt >= max_attempts:
+                break
+            wait_s = min(30, 3 * (2 ** (attempt - 1)))
+            print(f"  [RETRY {attempt}/{max_attempts-1}] {schema} {symbol} {start}..{end}: {msg[:160]} (sleeping {wait_s}s)", flush=True)
+            time.sleep(wait_s)
+    raise RuntimeError(f"Failed fetching {schema} {symbol} {start}..{end} after {max_attempts} attempts: {last_exc}")
 
 
 def _load_symbols(base_dir: str, symbols_arg: str) -> List[str]:
@@ -438,7 +474,14 @@ def _merge_update_df(existing: pd.DataFrame, incoming: pd.DataFrame, key_cols: L
     for col in all_cols:
         if col in key_cols:
             continue
-        ex_re[col] = inc_re[col].combine_first(ex_re[col])
+        inc_vals = inc_re[col]
+        ex_vals = ex_re[col]
+        if inc_vals.isna().all():
+            continue
+        if ex_vals.isna().all():
+            ex_re[col] = inc_vals
+        else:
+            ex_re[col] = inc_vals.where(inc_vals.notna(), ex_vals)
     return ex_re.reset_index()[all_cols].sort_values(key_cols).reset_index(drop=True)
 
 
@@ -660,23 +703,22 @@ def main() -> None:
             f"COST FUSE TRIPPED: estimated ${plan_cost:.4f} exceeds --max-cost-usd=${args.max_cost_usd:.2f}."
         )
 
-    # Execute Phase 1 & 2: ohlcv-1m and bbo-1m (fast per-symbol batch)
+    # Execute Phase 1 & 2: ohlcv-1m and bbo-1m (fast per-symbol batch with transient stream retry)
     for ph, sym, st, en in jobs_bars:
         print(f"[Download] {ph} {sym} {st}..{en} ...", flush=True)
-        data = db_client.timeseries.get_range(
+        raw_df = _fetch_range_df_with_retry(
+            db_client,
             dataset=DATASET,
-            symbols=[sym],
-            stype_in="raw_symbol",
+            symbol=sym,
             schema=ph,
             start=st,
             end=en,
         )
-        raw_df = data.to_df()
         if ph == "ohlcv-1m":
             intra_inc, daily_inc = _aggregate_ohlcv_1m(raw_df, sym)
         else:
             intra_inc, daily_inc = _aggregate_bbo_1m(raw_df, sym)
-        del raw_df, data
+        del raw_df
         gc.collect()
 
         d_key = f"orderflow/daily_by_sym/{sym}.parquet"
@@ -705,18 +747,17 @@ def main() -> None:
             cur_sym = sym
 
         print(f"[TBBO {idx}/{len(jobs_tbbo)}] {sym} {mk} ({ms}..{me}) ...", flush=True)
-        data = db_client.timeseries.get_range(
+        raw_df = _fetch_range_df_with_retry(
+            db_client,
             dataset=DATASET,
-            symbols=[sym],
-            stype_in="raw_symbol",
+            symbol=sym,
             schema="tbbo",
             start=ms,
             end=me,
         )
-        raw_df = data.to_df()
         raw_rows = len(raw_df)
         intra_inc, daily_inc = _aggregate_tbbo_chunk(raw_df, sym, args.whale_threshold_usd)
-        del raw_df, data
+        del raw_df
         gc.collect()
 
         d_cache = _merge_update_df(d_cache, daily_inc, ["date", "symbol"], DAILY_COLS)
