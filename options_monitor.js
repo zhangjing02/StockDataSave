@@ -274,6 +274,9 @@
     if (tab && tab.style.display !== 'none' && runtime.symbol !== runtime.lastLoadedSym) {
       runtime.chainExp = 'ALL';
       runtime.selectedContract = '';
+      if (root.OptionsStrategyModule && typeof root.OptionsStrategyModule.onSymbolChanged === 'function') {
+        root.OptionsStrategyModule.onSymbolChanged(runtime.symbol);
+      }
       refreshSymbolView(runtime.symbol);
     }
   }
@@ -367,6 +370,9 @@
     runtime.nonOptionNotice = '';
     runtime.chainExp = 'ALL';
     runtime.selectedContract = '';
+    if (root.OptionsStrategyModule && typeof root.OptionsStrategyModule.onSymbolChanged === 'function') {
+      root.OptionsStrategyModule.onSymbolChanged(target);
+    }
     if (typeof root.onSelectSymbol === 'function' && String(root.currentSymbol || '').toUpperCase() !== target) {
       runtime.lastLoadedSym = '';
       root.onSelectSymbol(target);
@@ -993,6 +999,7 @@
               </tbody>
             </table>
           </div>
+          ${(root.OptionsStrategyModule && typeof root.OptionsStrategyModule.renderSection === 'function') ? root.OptionsStrategyModule.renderSection(contracts, s, exps) : ''}
         ` : `<div class="om-empty">${runtime.loading ? '正在加载期权数据...' : '暂无该标的期权快照数据'}</div>`}
       </div>
     `;
